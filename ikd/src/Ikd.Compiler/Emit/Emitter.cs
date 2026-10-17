@@ -42,6 +42,10 @@ internal sealed class TypeSymbol
     public readonly List<string> FieldNames = new();
     public readonly HashSet<int> InterfaceIds = new();
     public readonly List<(string Name, int Arity)> Methods = new();
+    /// <summary>本类自己声明的方法名（不含继承来的）。</summary>
+    public readonly HashSet<string> OwnMethods = new(StringComparer.Ordinal);
+    /// <summary>本类可覆盖的方法名：virtual / abstract 声明，以及成功 override 的方法。</summary>
+    public readonly HashSet<string> VirtualMethods = new(StringComparer.Ordinal);
     public bool HasInit;
     /// <summary>本类链上的基类（FillClass 按继承深度排序后填充）。</summary>
     public TypeSymbol? Base;
@@ -119,6 +123,8 @@ public sealed partial class Emitter
         ["len"] = "len",
         ["typeOf"] = "typeOf",
         ["sizeof"] = "sizeof",
+        ["readText"] = "readText",
+        ["writeText"] = "writeText",
         ["range"] = "range",
         ["assert"] = "assert",
         ["List"] = "List",
@@ -745,12 +751,19 @@ public sealed partial class Emitter
                 if (ts.Methods[i].Name == md.Name) { found = i; break; }
             if (found >= 0) ts.Methods[found] = (md.Name, arity);
             else ts.Methods.Add((md.Name, arity));
+            ts.OwnMethods.Add(md.Name);
             if (md.IsConstructor || md.Name == "init")
             {
                 ts.OwnInitArity = arity;
                 ts.HasInit = true;
                 ts.HasAnyInit = true;
             }
+
+            if (!md.IsConstructor && md.Name != "init" && !md.Mods.IsStatic)
+                ValidateOverride(ts, md, arity);
+
+            if (md.Mods.IsVirtual || md.Mods.IsAbstract || md.Mods.IsOverride)
+                ts.VirtualMethods.Add(md.Name);
         }
 
         foreach (var id in interfaceIds)
@@ -771,6 +784,73 @@ public sealed partial class Emitter
         img.FieldNames = ts.FieldNames.ToArray();
         img.FieldCount = ts.FieldNames.Count;
         img.IsAbstract = c.Mods.IsAbstract;
+    }
+
+    /// <summary>
+    /// 校验 virtual / override 语义：
+    /// <list type="bullet">
+    /// <item><c>override</c> 要求基类（或接口）存在同名 virtual / abstract 方法，且形参数一致；</item>
+    /// <item>没有 <c>override</c> 的同名方法会遮蔽基类的 final（非虚）方法，也报错。</item>
+    /// </list>
+    /// 运行时派发本身已经是动态的（<see cref="Ikd.Runtime.Vm.FindMethod"/> 沿基类链查找），
+    /// 这里只做编译期检查。
+    /// </summary>
+    private void ValidateOverride(TypeSymbol ts, MethodDecl md, int arity)
+    {
+        if (md.Mods.IsOverride)
+        {
+            TypeSymbol? found = null;
+            for (var b = ts.Base; b is not null; b = b.Base)
+            {
+                if (!b.OwnMethods.Contains(md.Name)) continue;
+                found = b;
+                break;
+            }
+
+            if (found is null)
+            {
+                bool viaInterface = false;
+                foreach (var id in ts.InterfaceIds)
+                    if (_prog.InterfaceList[id].MethodNames.Contains(md.Name)) { viaInterface = true; break; }
+
+                if (!viaInterface)
+                {
+                    _bag.Report(ErrorCode.OverrideNothing, md.NameSpan,
+                        $"类 '{ts.Name}' 没有可覆盖的基类方法 '{md.Name}'",
+                        "'override' 要求基类存在同名 virtual / abstract 方法，或接口要求该方法");
+                    return;
+                }
+            }
+            else
+            {
+                if (!found.VirtualMethods.Contains(md.Name))
+                {
+                    _bag.Report(ErrorCode.OverrideNotVirtual, md.NameSpan,
+                        $"基类 '{found.Name}' 的方法 '{md.Name}' 不是 virtual，不能覆盖",
+                        $"把 '{found.Name}.{md.Name}' 标记为 'virtual'，或去掉 'override'");
+                    return;
+                }
+
+                var sig = found.Methods.FirstOrDefault(x => x.Name == md.Name);
+                if (sig.Arity != arity)
+                {
+                    _bag.Report(ErrorCode.IncompatibleOverride, md.NameSpan,
+                        $"'{ts.Name}.{md.Name}' 的形参数（{arity}）与基类 '{found.Name}.{md.Name}'（{sig.Arity}）不一致",
+                        "'override' 要求形参与基类虚方法一致");
+                }
+            }
+            return;
+        }
+
+        for (var b = ts.Base; b is not null; b = b.Base)
+        {
+            if (!b.OwnMethods.Contains(md.Name)) continue;
+            if (!b.VirtualMethods.Contains(md.Name))
+                _bag.Report(ErrorCode.OverrideNotVirtual, md.NameSpan,
+                    $"基类 '{b.Name}' 的方法 '{md.Name}' 不是 virtual，'{ts.Name}' 不能声明同名方法",
+                    $"把 '{b.Name}.{md.Name}' 标记为 'virtual'，或给本方法换个名字");
+            break;
+        }
     }
 
     // ----------------------------------------------------------------

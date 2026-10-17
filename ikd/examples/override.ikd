@@ -1,0 +1,39 @@
+interface Speak {
+    fn speak(): Str;
+}
+
+abstract class Animal : Speak {
+    let name: Str;
+
+    init(name) { this.name = name; }
+
+    virtual fn speak(): Str { return "..."; }
+    virtual fn describe(): Str { return this.name + " says " + this.speak(); }
+}
+
+class Dog : Animal {
+    init(name) { super.init(name); }
+    override fn speak(): Str { return "woof"; }
+    override fn describe(): Str { return "Dog(" + this.name + "): " + super.describe(); }
+}
+
+class Cat : Animal {
+    init(name) { super.init(name); }
+    override fn speak(): Str { return "meow"; }
+}
+
+class Quiet : Animal {
+    init(name) { super.init(name); }
+    override fn speak(): Str { return "..."; }
+}
+
+fn main(args) {
+    let animals = [Dog("Rex"), Cat("Mimi"), Quiet("Noah")];
+    for a in animals {
+        println(a.describe());
+    }
+
+    let s: Speak = Dog("Buddy");
+    println("via interface: " + s.speak());
+    return 0;
+}

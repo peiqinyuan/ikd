@@ -40,6 +40,7 @@ public sealed class Lexer
         ["static"] = TokenKind.Static,
         ["override"] = TokenKind.Override,
         ["abstract"] = TokenKind.Abstract,
+        ["virtual"] = TokenKind.Virtual,
         ["true"] = TokenKind.True,
         ["false"] = TokenKind.False,
         ["null"] = TokenKind.Null,

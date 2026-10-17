@@ -25,10 +25,12 @@ public sealed class MemberModifiers : SyntaxNode
     public bool IsStatic { get; set; }
     public bool IsOverride { get; set; }
     public bool IsAbstract { get; set; }
+    public bool IsVirtual { get; set; }
     public TextSpan PubSpan { get; set; }
     public TextSpan StaticSpan { get; set; }
     public TextSpan OverrideSpan { get; set; }
     public TextSpan AbstractSpan { get; set; }
+    public TextSpan VirtualSpan { get; set; }
 }
 
 public enum VarDeclKind { Let, Var, Const }

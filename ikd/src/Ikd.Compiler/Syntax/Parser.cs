@@ -197,6 +197,7 @@ public sealed class Parser
             case TokenKind.Static:
             case TokenKind.Override:
             case TokenKind.Abstract:
+            case TokenKind.Virtual:
                 return ParseModifiedDeclaration();
             case TokenKind.Fn when Peek().Kind == TokenKind.LParen:
                 return ParseExpressionStatement();
@@ -213,21 +214,32 @@ public sealed class Parser
         switch (Current.Kind)
         {
             case TokenKind.Fn:
+                if (mods.IsVirtual || mods.IsOverride || mods.IsAbstract)
+                    _bag.Report(ErrorCode.MisplacedKeyword, mods.Span,
+                        "顶层函数不能使用 virtual / override / abstract 修饰");
                 return ParseFnDecl(mods);
             case TokenKind.Class:
+                if (mods.IsVirtual || mods.IsOverride)
+                    _bag.Report(ErrorCode.MisplacedKeyword, mods.Span, "'virtual' / 'override' 只能修饰类方法");
                 return ParseClass(mods);
             case TokenKind.Interface:
+                if (mods.IsVirtual || mods.IsOverride || mods.IsAbstract)
+                    _bag.Report(ErrorCode.MisplacedKeyword, mods.Span,
+                        "'virtual' / 'override' / 'abstract' 只能修饰类方法");
                 return ParseInterface(mods);
             case TokenKind.Enum:
+                if (mods.IsVirtual || mods.IsOverride || mods.IsAbstract)
+                    _bag.Report(ErrorCode.MisplacedKeyword, mods.Span,
+                        "'virtual' / 'override' / 'abstract' 只能修饰类方法");
                 return ParseEnum(mods);
             case TokenKind.Let:
             case TokenKind.Var:
             case TokenKind.Const:
             {
                 var decl = ParseVarDecl();
-                if (mods.IsStatic || mods.IsOverride || mods.IsAbstract)
+                if (mods.IsStatic || mods.IsOverride || mods.IsAbstract || mods.IsVirtual)
                     _bag.Report(ErrorCode.MisplacedKeyword, mods.Span,
-                        "局部变量不能使用 static / override / abstract 修饰");
+                        "局部变量不能使用 static / override / abstract / virtual 修饰");
                 return decl;
             }
             default:
@@ -259,11 +271,16 @@ public sealed class Parser
                     else { mods.IsOverride = true; mods.OverrideSpan = CurrentSpan; mods.Span = mods.Span.Union(CurrentSpan); }
                     Advance();
                     break;
-                case TokenKind.Abstract:
-                    if (mods.IsAbstract) _bag.Report(ErrorCode.DuplicateModifier, CurrentSpan, "重复的 'abstract' 修饰");
-                    else { mods.IsAbstract = true; mods.AbstractSpan = CurrentSpan; mods.Span = mods.Span.Union(CurrentSpan); }
-                    Advance();
-                    break;
+            case TokenKind.Abstract:
+                if (mods.IsAbstract) _bag.Report(ErrorCode.DuplicateModifier, CurrentSpan, "重复的 'abstract' 修饰");
+                else { mods.IsAbstract = true; mods.AbstractSpan = CurrentSpan; mods.Span = mods.Span.Union(CurrentSpan); }
+                Advance();
+                break;
+            case TokenKind.Virtual:
+                if (mods.IsVirtual) _bag.Report(ErrorCode.DuplicateModifier, CurrentSpan, "重复的 'virtual' 修饰");
+                else { mods.IsVirtual = true; mods.VirtualSpan = CurrentSpan; mods.Span = mods.Span.Union(CurrentSpan); }
+                Advance();
+                break;
                 default:
                     return mods;
             }
@@ -757,6 +774,7 @@ public sealed class Parser
             case TokenKind.Static:
             case TokenKind.Override:
             case TokenKind.Abstract:
+            case TokenKind.Virtual:
             case TokenKind.Fn:
             case TokenKind.Let:
             case TokenKind.Var:
@@ -784,7 +802,7 @@ public sealed class Parser
                         "接口只能声明方法，不能声明字段");
                 return ParseField(mods);
             case TokenKind.Identifier when Current.Value as string == "init" && Peek().Kind == TokenKind.LParen:
-                if (mods.IsPub || mods.IsStatic || mods.IsOverride || mods.IsAbstract)
+                if (mods.IsPub || mods.IsStatic || mods.IsOverride || mods.IsAbstract || mods.IsVirtual)
                     _bag.Report(ErrorCode.MisplacedKeyword, mods.Span, "构造器不能使用修饰符");
                 if (interfaceMode)
                     _bag.Report(ErrorCode.InterfaceMethodMustBeAbstract, CurrentSpan, "接口不能声明构造器");
@@ -856,6 +874,28 @@ public sealed class Parser
             _bag.Report(ErrorCode.ExpectedBlock, CurrentSpan,
                 isCtor ? "构造器需要函数体" : $"方法 '{name}' 需要函数体",
                 "抽象方法请加 'abstract' 修饰且不能有函数体");
+
+        if (!isCtor)
+        {
+            if (interfaceMode)
+            {
+                if (mods.IsVirtual)
+                    _bag.Report(ErrorCode.MisplacedKeyword, mods.VirtualSpan,
+                        "接口方法本来就是虚的，不需要 'virtual'");
+            }
+            else
+            {
+                if (mods.IsVirtual && mods.IsStatic)
+                    _bag.Report(ErrorCode.MisplacedKeyword, mods.VirtualSpan,
+                        "'static' 方法不是虚方法，不能加 'virtual'");
+                if (mods.IsVirtual && mods.IsAbstract)
+                    _bag.Report(ErrorCode.MisplacedKeyword, mods.VirtualSpan,
+                        "'abstract' 方法本身就是 virtual");
+                if (mods.IsStatic && mods.IsOverride)
+                    _bag.Report(ErrorCode.MisplacedKeyword, mods.OverrideSpan,
+                        "'static' 方法不能覆盖基类方法");
+            }
+        }
 
         var m = new MethodDecl
         {

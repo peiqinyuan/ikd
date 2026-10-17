@@ -14,7 +14,7 @@ class Rect : Shape {
     }
 
     fn area(): Float { return this.w * this.h; }
-    fn name(): Str { return "rect"; }
+    virtual fn name(): Str { return "rect"; }
 }
 
 class Square : Rect {

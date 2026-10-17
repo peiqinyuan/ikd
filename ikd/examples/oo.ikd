@@ -7,7 +7,7 @@ abstract class Animal : Speak {
 
     init(name) { this.name = name; }
 
-    fn speak(): Str { return "..."; }
+    virtual fn speak(): Str { return "..."; }
     fn greet(): Str { return this.name + ": " + this.speak(); }
 }
 

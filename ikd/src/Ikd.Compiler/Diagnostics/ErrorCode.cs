@@ -62,6 +62,8 @@ public enum ErrorCode
     InterfaceMethodMustBeAbstract = 3035,
     StaticMemberAccess = 3036,
     MacroRecursive = 3037,
+    OverrideNothing = 3038,
+    OverrideNotVirtual = 3039,
     UnknownError = 3999,
 
     // ---- 模块/IO 4xxx ----

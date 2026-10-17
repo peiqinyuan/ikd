@@ -104,7 +104,7 @@ public static class E2eTests
             class Animal {
                 let name: Str;
                 init(name) { this.name = name; }
-                fn speak(): Str { return "..."; }
+                virtual fn speak(): Str { return "..."; }
             }
             class Dog : Animal {
                 init(name) { super.init(name); }
