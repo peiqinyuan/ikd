@@ -31,7 +31,7 @@ if (-not (Test-Path $ikd)) { Write-Error "未生成 $ikd"; exit 1 }
 $appExamples = @(
     "hello.ikd", "shapes.ikd", "generics.ikd", "oo.ikd",
     "app.ikd", "closures.ikd", "match.ikd", "errors.ikd", "flow.ikd",
-    "macro.ikd", "http.ikd"
+    "macro.ikd", "http.ikd", "files.ikd", "override.ikd"
 )
 
 Write-Host "== ikd version =="

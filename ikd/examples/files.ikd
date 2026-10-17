@@ -1,0 +1,45 @@
+import "std.io";
+
+fn main(args) {
+    let dir = io.joinPath(io.cwd(), "dist", "demo");
+    let a = io.joinPath(dir, "note.txt");
+    let b = io.joinPath(dir, "copy.txt");
+    let c = io.joinPath(dir, "moved.txt");
+
+    println("目录: " + dir);
+
+    io.writeText(a, "第一行\n第二行\n");
+    println("读回: " + io.readText(a));
+
+    io.appendText(a, "第三行\n");
+    println("行数: " + toStr(len(io.readLines(a))));
+    println("存在: " + toStr(io.exists(a)) + " 大小: " + toStr(io.fileSize(a)));
+    println("是文件: " + toStr(io.isFile(a)) + " 是目录: " + toStr(io.isDir(dir)));
+
+    let n = io.copy(a, b);
+    println("复制 " + toStr(n) + " 字节");
+    io.move(b, c);
+    println("移动后 copy.txt 还在: " + toStr(io.exists(b)));
+
+    for name in io.listDir(dir) {
+        println("  " + name + " ← " + io.fileName(name));
+    }
+
+    println("基名: " + io.baseName(c) + " 扩展: " + io.extension(c));
+    println("拼接: " + io.joinPath("docs", "guide.md"));
+
+    try {
+        io.readText(io.joinPath(dir, "missing.txt"));
+        println("不该到这里");
+    } catch e {
+        println("预期失败: " + toStr(e));
+    }
+
+    io.delete(a);
+    io.delete(c);
+    println("清理后剩余: " + toStr(len(io.listDir(dir))));
+    io.delete(dir);
+
+    println("完成");
+    return 0;
+}

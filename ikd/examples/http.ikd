@@ -12,26 +12,56 @@ fn fetch(url) {
 }
 
 fn main(args) {
-    println("GET https://www.example.com/");
+    println("== 基础请求 ==");
     let r = fetch("https://www.example.com/");
     if (r != null) {
-        println("  status = " + toStr(r.get("status")));
-        println("  ok     = " + toStr(r.get("ok")));
-        println("  server = " + r.get("headers").getOr("server", "(无)"));
-        println("  bytes  = " + toStr(len(r.get("body"))));
+        println("  status    = " + toStr(r.get("status")));
+        println("  ok        = " + toStr(r.get("ok")));
+        println("  server    = " + r.get("headers").getOr("server", "(无)"));
+        println("  bytes     = " + toStr(len(r.get("body"))));
+        println("  elapsedMs = " + toStr(r.get("elapsedMs")));
+        println("  redirected= " + toStr(r.get("redirected")) + " final=" + r.get("finalUrl"));
+        println("  取头(忽略大小写) = " + http.header(r, "Content-Type"));
     }
 
-    let miss = http.request("GET", "https://www.example.com/no-such-page", null, null, 10);
-    println("404 -> status=" + toStr(miss.get("status")) + " ok=" + toStr(miss.get("ok")));
+    println("== 便捷方法（GET 无 body，第二个参数就是 headers）==");
+    let g = http.get("https://www.example.com/", {"User-Agent": "ikd-example/0.1"}, 10);
+    println("  get  = status=" + toStr(g.get("status")) + " ok=" + toStr(g.get("ok")));
+    let h = http.head("https://www.example.com/", null, 10);
+    println("  head = status=" + toStr(h.get("status")) + " type=" + http.header(h, "Content-Type"));
 
+    println("== 错误处理：都不抛异常，写进 error / errorType ==");
+    let miss = http.get("https://www.example.com/no-such-page", null, 10);
+    println("  404      -> status=" + toStr(miss.get("status")) + " ok=" + toStr(miss.get("ok")));
     let bad = http.request("GET", "ftp://example.com/");
-    println("坏 URL -> status=" + toStr(bad.get("status")) +
-            " errorType=" + bad.get("errorType"));
+    println("  坏协议   -> status=" + toStr(bad.get("status")) + " errorType=" + bad.get("errorType"));
+    let dead = http.get("http://127.0.0.1:9/", null, 3);
+    println("  连不上   -> status=" + toStr(dead.get("status")) +
+            " errorType=" + dead.get("errorType"));
 
-    let dead = http.request("GET", "http://127.0.0.1:9/", null, null, 3);
-    println("连不上 -> status=" + toStr(dead.get("status")) +
-            " errorType=" + dead.get("errorType") +
-            " msg=" + dead.get("error"));
+    println("== 查询串 ==");
+    let q = http.query("https://www.example.com/search", {"q": "中文 test", "n": 3});
+    println("  " + q);
+
+    println("== JSON 编解码（离线，不发请求）==");
+    let payload = {"name": "ikd", "n": 3, "ok": true, "tags": ["a", "b"], "note": "引号\"和\t制表"};
+    let text = http.jsonEncode(payload);
+    println("  encode = " + text);
+    let back = http.jsonDecode(text);
+    println("  round  = " + back.get("name") + " / " + toStr(back.get("n")) +
+            " / " + back.get("note"));
+    try {
+        http.jsonDecode("{oops}");
+        println("  不该到这");
+    } catch e {
+        println("  非法 JSON -> " + toStr(e));
+    }
+
+    println("== 表单编解码 ==");
+    let form = {"q": "中文 test", "page": 2};
+    let qs = http.encodeForm(form);
+    println("  encode = " + qs);
+    println("  decode = " + http.decodeForm(qs).get("q"));
 
     return 0;
 }

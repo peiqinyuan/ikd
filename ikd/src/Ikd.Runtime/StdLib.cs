@@ -82,6 +82,8 @@ public static class StdLib
         AddNative("toFloat", 1, (_, a) => Value.Of(ToFloatOrThrow(a[0])));
         AddNative("len", 1, (_, a) => Value.Of((long)LengthOf(a[0])));
         AddNative("sizeof", 1, (_, a) => Value.Of(SizeOf(a[0])));
+        AddNative("readText", 1, (_, a) => IoReadText(a));
+        AddNative("writeText", 2, (_, a) => IoWriteText(a));
         AddNative("typeOf", 1, (_, a) => Value.OfStr(TypeNameOf(a[0])));
         AddNative("range", 2, (_, a) => Value.OfRef(new IkdRange(a[0].AsLong, a[1].AsLong, 1)));
         AddNative("range3", 3, (_, a) =>
@@ -219,6 +221,138 @@ public static class StdLib
         io.Members["print"] = Value.OfRef(NativeMap["print"]);
         io.Members["println"] = Value.OfRef(NativeMap["println"]);
         io.Members["readLine"] = Value.OfRef(NativeMap["readLine"]);
+
+        // ---- 文件读写 ----
+        io.Members["readText"] = Value.OfRef(NativeMap["readText"]);
+        io.Members["writeText"] = Value.OfRef(NativeMap["writeText"]);
+
+        io.Members["readLines"] = Value.OfRef(IoFn("readLines", 1, a =>
+        {
+            string p = IoPath(a[0], "路径");
+            if (!File.Exists(p)) return IoError($"找不到文件 {p}");
+            try
+            {
+                var list = new IkdList();
+                foreach (var line in File.ReadAllLines(p, Encoding.UTF8))
+                    list.Items.Add(Value.OfStr(line));
+                return Value.OfRef(list);
+            }
+            catch (Exception e) { return IoError($"读取失败 {p}: {e.Message}"); }
+        }));
+
+        io.Members["appendText"] = Value.OfRef(IoFn("appendText", 2, a =>
+        {
+            string p = IoPath(a[0], "路径");
+            string t = a[1].ToStr();
+            try { File.AppendAllText(IoEnsureParent(p), t, Utf8NoBom); return Value.Null; }
+            catch (Exception e) { return IoError($"追加失败 {p}: {e.Message}"); }
+        }));
+
+        io.Members["copy"] = Value.OfRef(IoFn("copy", 2, a =>
+        {
+            string s = IoPath(a[0], "源路径");
+            string d = IoPath(a[1], "目标路径");
+            if (!File.Exists(s)) return IoError($"找不到文件 {s}");
+            try
+            {
+                File.Copy(s, IoEnsureParent(d), true);
+                return Value.Of(new FileInfo(d).Length);
+            }
+            catch (Exception e) { return IoError($"复制失败 {s} → {d}: {e.Message}"); }
+        }));
+
+        io.Members["move"] = Value.OfRef(IoFn("move", 2, a =>
+        {
+            string s = IoPath(a[0], "源路径");
+            string d = IoPath(a[1], "目标路径");
+            if (!File.Exists(s)) return IoError($"找不到文件 {s}");
+            try { File.Move(s, IoEnsureParent(d), true); return Value.Null; }
+            catch (Exception e) { return IoError($"移动失败 {s} → {d}: {e.Message}"); }
+        }));
+
+        // ---- 查询 ----
+        io.Members["exists"] = Value.OfRef(IoFn("exists", 1, a =>
+            Value.Of(SafeExists(IoPath(a[0], "路径")))));
+
+        io.Members["isFile"] = Value.OfRef(IoFn("isFile", 1, a =>
+            Value.Of(File.Exists(IoPath(a[0], "路径")))));
+
+        io.Members["isDir"] = Value.OfRef(IoFn("isDir", 1, a =>
+            Value.Of(Directory.Exists(IoPath(a[0], "路径")))));
+
+        io.Members["fileSize"] = Value.OfRef(IoFn("fileSize", 1, a =>
+        {
+            string p = IoPath(a[0], "路径");
+            if (!File.Exists(p)) return IoError($"找不到文件 {p}");
+            try { return Value.Of(new FileInfo(p).Length); }
+            catch (Exception e) { return IoError($"读取失败 {p}: {e.Message}"); }
+        }));
+
+        // ---- 目录 ----
+        io.Members["makeDir"] = Value.OfRef(IoFn("makeDir", 1, a =>
+        {
+            string p = IoPath(a[0], "路径");
+            bool existed = Directory.Exists(p);
+            try { Directory.CreateDirectory(p); return Value.Of(!existed); }
+            catch (Exception e) { return IoError($"建目录失败 {p}: {e.Message}"); }
+        }));
+
+        io.Members["listDir"] = Value.OfRef(IoFn("listDir", 1, a =>
+        {
+            string p = IoPath(a[0], "路径");
+            if (!Directory.Exists(p)) return IoError($"找不到目录 {p}");
+            try
+            {
+                var names = Directory.GetFileSystemEntries(p);
+                Array.Sort(names, StringComparer.Ordinal);
+                var list = new IkdList();
+                foreach (var n in names) list.Items.Add(Value.OfStr(Path.GetFileName(n)));
+                return Value.OfRef(list);
+            }
+            catch (Exception e) { return IoError($"列目录失败 {p}: {e.Message}"); }
+        }));
+
+        io.Members["delete"] = Value.OfRef(IoFn("delete", 1, a =>
+        {
+            string p = IoPath(a[0], "路径");
+            try
+            {
+                if (File.Exists(p)) { File.Delete(p); return Value.True; }
+                if (Directory.Exists(p))
+                {
+                    if (Directory.EnumerateFileSystemEntries(p).Any())
+                        return IoError($"目录非空，拒绝删除 {p}");
+                    Directory.Delete(p);
+                    return Value.True;
+                }
+                return Value.False;
+            }
+            catch (IkdRuntimeException) { throw; }
+            catch (Exception e) { return IoError($"删除失败 {p}: {e.Message}"); }
+        }));
+
+        // ---- 路径 ----
+        io.Members["joinPath"] = Value.OfRef(IoFn("joinPath", -1, a =>
+        {
+            if (a.Length < 1)
+                throw new IkdRuntimeException("TypeError", "函数 joinPath 至少需要 1 个参数，实得 0 个");
+            var parts = new string[a.Length];
+            for (int i = 0; i < a.Length; i++) parts[i] = IoPath(a[i], "路径");
+            return Value.OfStr(Path.Combine(parts));
+        }));
+        io.Members["parentDir"] = Value.OfRef(IoFn("parentDir", 1, a =>
+            Value.OfStr(Path.GetDirectoryName(IoPath(a[0], "路径")) ?? "")));
+        io.Members["fileName"] = Value.OfRef(IoFn("fileName", 1, a =>
+            Value.OfStr(Path.GetFileName(IoPath(a[0], "路径")))));
+        io.Members["baseName"] = Value.OfRef(IoFn("baseName", 1, a =>
+            Value.OfStr(Path.GetFileNameWithoutExtension(IoPath(a[0], "路径")))));
+        io.Members["extension"] = Value.OfRef(IoFn("extension", 1, a =>
+            Value.OfStr(Path.GetExtension(IoPath(a[0], "路径")))));
+        io.Members["absolute"] = Value.OfRef(IoFn("absolute", 1, a =>
+            Value.OfStr(IoFull(IoPath(a[0], "路径")))));
+        io.Members["cwd"] = Value.OfRef(IoFn("cwd", 0, _ =>
+            Value.OfStr(Directory.GetCurrentDirectory())));
+
         ModuleMap["std.io"] = io;
 
         var math = new NativeModule("math");
@@ -286,7 +420,8 @@ public static class StdLib
         ModuleMap["std.map"] = map;
 
         var http = new NativeModule("http");
-        http.Members["request"] = Value.OfRef(new IkdNativeFn("request", -1, (_, a) => HttpRequest(a)));
+        foreach (var (name, arity, fn) in Http.Members)
+            http.Members[name] = Value.OfRef(new IkdNativeFn(name, arity, fn));
         ModuleMap["std.http"] = http;
     }
 
@@ -300,131 +435,63 @@ public static class StdLib
         => new(name, arity, (_, a) => f(a[0].AsString));
 
     // ---------------------------------------------------------------
-    //  std.http
+    //  文件 / 路径辅助
     // ---------------------------------------------------------------
 
-    private const int DefaultHttpTimeoutSeconds = 30;
+    /// <summary>写入一律用无 BOM 的 UTF-8，保证产物字节可预测。</summary>
+    private static readonly UTF8Encoding Utf8NoBom = new(false);
 
-    private static readonly Lazy<HttpClient> Http = new(() =>
+    private static IkdNativeFn IoFn(string name, int arity, Func<Value[], Value> f)
+        => new(name, arity, (_, a) => f(a));
+
+    private static string IoPath(Value v, string what)
     {
-        var handler = new SocketsHttpHandler
-        {
-            AutomaticDecompression = System.Net.DecompressionMethods.All,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-            ConnectTimeout = TimeSpan.FromSeconds(10),
-        };
-        // 每次调用自己带超时，这里不设全局超时
-        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-    });
-
-    /// <summary>
-    /// http.request(method, url, body?, headers?, timeoutSeconds?) → Map。
-    /// 网络/协议层面的问题不抛异常，而是放进返回值的 error 字段。
-    /// </summary>
-    private static Value HttpRequest(Value[] args)
-    {
-        if (args.Length < 2 || args.Length > 5)
-            throw new IkdRuntimeException("TypeError",
-                "http.request 需要 2~5 个参数: request(method, url, body?, headers?, timeoutSeconds?)");
-        if (!args[0].IsStr)
-            throw new IkdRuntimeException("TypeError", "request 的 method 必须是 Str");
-        if (!args[1].IsStr)
-            throw new IkdRuntimeException("TypeError", "request 的 url 必须是 Str");
-        if (args.Length >= 3 && !args[2].IsNull && !args[2].IsStr)
-            throw new IkdRuntimeException("TypeError", "request 的 body 必须是 Str 或 null");
-        if (args.Length >= 4 && !args[3].IsNull && args[3].AsRef is not IkdMap)
-            throw new IkdRuntimeException("TypeError", "request 的 headers 必须是 Map");
-        if (args.Length >= 5 && !args[4].IsInt)
-            throw new IkdRuntimeException("TypeError", "request 的 timeoutSeconds 必须是 Int");
-
-        string method = args[0].AsString.Value.Trim();
-        string url = args[1].AsString.Value;
-
-        var res = new IkdMap();
-        res.Pairs["method"] = Value.OfStr(method.ToUpperInvariant());
-        res.Pairs["url"] = Value.OfStr(url);
-        res.Pairs["status"] = Value.Of(0L);
-        res.Pairs["ok"] = Value.False;
-        res.Pairs["body"] = Value.OfStr("");
-        res.Pairs["headers"] = Value.OfRef(new IkdMap());
-        res.Pairs["error"] = Value.OfStr("");
-        res.Pairs["errorType"] = Value.OfStr("");
-
-        if (method.Length == 0 || method.Any(c => char.IsWhiteSpace(c) || c < 0x21 || c > 0x7E))
-            return HttpFail(res, "ValueError", $"非法的 HTTP 方法: \"{method}\"");
-        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-            !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            return HttpFail(res, "ValueError", $"URL 必须以 http:// 或 https:// 开头: \"{url}\"");
-
-        bool hasBody = args.Length >= 3 && !args[2].IsNull;
-        int timeout = args.Length >= 5
-            ? (int)Math.Clamp(args[4].AsLong, 1L, 600L)
-            : DefaultHttpTimeoutSeconds;
-
-        try
-        {
-            using var req = new HttpRequestMessage(new HttpMethod(method), url);
-            if (hasBody) req.Content = new StringContent(args[2].AsString.Value, Encoding.UTF8);
-
-            if (args.Length >= 4 && args[3].AsRef is IkdMap hm)
-                foreach (var kv in hm.Pairs)
-                    ApplyRequestHeader(req, hasBody, kv.Key.ToString() ?? "", kv.Value.ToStr());
-
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeout));
-            using var resp = Http.Value
-                .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token)
-                .GetAwaiter().GetResult();
-
-            res.Pairs["status"] = Value.Of((long)(int)resp.StatusCode);
-            res.Pairs["ok"] = Value.Of(resp.IsSuccessStatusCode);
-
-            var rh = new IkdMap();
-            foreach (var h in resp.Headers)
-                rh.Pairs[h.Key.ToLowerInvariant()] = Value.OfStr(string.Join(", ", h.Value));
-            if (resp.Content is not null)
-            {
-                foreach (var h in resp.Content.Headers)
-                    rh.Pairs[h.Key.ToLowerInvariant()] = Value.OfStr(string.Join(", ", h.Value));
-                res.Pairs["body"] = Value.OfStr(
-                    resp.Content.ReadAsStringAsync(cts.Token).GetAwaiter().GetResult());
-            }
-            res.Pairs["headers"] = Value.OfRef(rh);
-            return Value.OfRef(res);
-        }
-        catch (Exception ex)
-        {
-            Exception e = ex;
-            while (e is AggregateException { InnerExceptions.Count: 1 } ag)
-                e = ag.InnerExceptions[0];
-            if (e is OperationCanceledException)
-                return HttpFail(res, "TimeoutError", $"请求超时（{timeout} 秒）: {url}");
-            if (e is FormatException && url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                return HttpFail(res, "ValueError", $"URL 无法解析: {url}");
-            return HttpFail(res, e.GetType().Name, e.Message);
-        }
+        if (!v.IsStr) throw new IkdRuntimeException("TypeError", $"{what}必须是 Str");
+        string s = v.AsString.Value;
+        if (s.Length == 0) throw new IkdRuntimeException("ValueError", $"{what}不能为空");
+        return s;
     }
 
-    private static Value HttpFail(IkdMap res, string type, string message)
+    private static Value IoError(string message)
+        => throw new IkdRuntimeException("IOError", message);
+
+    /// <summary>readText(path) → 整个文件的文本（UTF-8）。</summary>
+    private static Value IoReadText(Value[] a)
     {
-        res.Pairs["error"] = Value.OfStr(message);
-        res.Pairs["errorType"] = Value.OfStr(type);
-        return Value.OfRef(res);
+        string p = IoPath(a[0], "路径");
+        if (!File.Exists(p)) return IoError($"找不到文件 {p}");
+        try { return Value.OfStr(File.ReadAllText(p, Encoding.UTF8)); }
+        catch (Exception e) { return IoError($"读取失败 {p}: {e.Message}"); }
     }
 
-    /// <summary>请求头按「请求头 → 内容头」顺序尝试，Content-Type 先删后加避免拼接。</summary>
-    private static void ApplyRequestHeader(HttpRequestMessage req, bool hasContent,
-        string key, string value)
+    /// <summary>writeText(path, text) → null；自动创建父目录，无 BOM。</summary>
+    private static Value IoWriteText(Value[] a)
     {
-        if (key.Length == 0) return;
-        if (req.Headers.TryAddWithoutValidation(key, value)) return;
-        if (!hasContent || req.Content is null) return;
-        if (key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
-        {
-            req.Content.Headers.Remove(key);
-            req.Content.Headers.TryAddWithoutValidation(key, value);
-            return;
-        }
-        req.Content.Headers.TryAddWithoutValidation(key, value);
+        string p = IoPath(a[0], "路径");
+        string t = a[1].ToStr();
+        try { File.WriteAllText(IoEnsureParent(p), t, Utf8NoBom); return Value.Null; }
+        catch (Exception e) { return IoError($"写入失败 {p}: {e.Message}"); }
+    }
+
+    /// <summary>写前自动创建父目录，返回规范化路径。</summary>
+    private static string IoEnsureParent(string path)
+    {
+        string? dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        return path;
+    }
+
+    private static string IoFull(string path)
+    {
+        try { return Path.GetFullPath(path); }
+        catch (Exception e)
+        { throw new IkdRuntimeException("IOError", $"路径无效 {path}: {e.Message}"); }
+    }
+
+    private static bool SafeExists(string path)
+    {
+        try { return File.Exists(path) || Directory.Exists(path); }
+        catch { return false; }
     }
 
     // ---------------------------------------------------------------
