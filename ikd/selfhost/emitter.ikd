@@ -1,0 +1,3686 @@
+// selfhost/emitter.ikd — ikd 版代码生成器（自举 Stage 2）。
+// 把 parser.ikd 的 AST 编译成栈式字节码，并序列化为 IKDB 镜像。
+
+import "./parser.ikd" as parser;
+import "./lexer.ikd" as lex;
+import "std.io";
+import "std.math";
+
+// ================================================================
+//  操作码（与 C# Ikd.Runtime.Chunk.Op 对齐）
+// ================================================================
+
+let OP_NOP = 0;
+let OP_CONST = 1;
+let OP_NULL = 2;
+let OP_TRUE = 3;
+let OP_FALSE = 4;
+let OP_POP = 5;
+let OP_POPN = 6;
+let OP_DUP = 7;
+
+let OP_LOAD_LOCAL = 8;
+let OP_DEF_LOCAL = 9;
+let OP_STORE_LOCAL = 10;
+let OP_LOAD_LOCAL_CELL = 11;
+let OP_DEF_LOCAL_CELL = 12;
+let OP_STORE_LOCAL_CELL = 13;
+let OP_LOAD_UPVALUE = 14;
+let OP_STORE_UPVALUE = 15;
+
+let OP_LOAD_GLOBAL = 16;
+let OP_DEF_GLOBAL = 17;
+let OP_STORE_GLOBAL = 18;
+let OP_LOAD_GLOBAL_CELL = 19;
+let OP_DEF_GLOBAL_CELL = 20;
+let OP_STORE_GLOBAL_CELL = 21;
+
+let OP_GET_PROP = 22;
+let OP_SET_PROP = 23;
+let OP_CALL_PROP = 24;
+let OP_GET_SUPER = 25;
+let OP_CALL_SUPER = 26;
+let OP_CALL = 27;
+let OP_RETURN = 28;
+
+let OP_NEW_INSTANCE = 29;
+let OP_LOAD_CLASS = 30;
+let OP_LOAD_ENUM_TYPE = 31;
+let OP_GET_ENUM_CONST = 32;
+let OP_NEW_ENUM_CASE = 33;
+let OP_IS_ENUM_CASE = 34;
+let OP_GET_ENUM_PAYLOAD = 35;
+let OP_IS_TYPE = 36;
+let OP_CAST = 37;
+
+let OP_JUMP = 38;
+let OP_JUMP_IF_FALSE = 39;
+let OP_JUMP_IF_TRUE = 40;
+
+let OP_ADD = 41;
+let OP_SUB = 42;
+let OP_MUL = 43;
+let OP_DIV = 44;
+let OP_MOD = 45;
+let OP_NEG = 46;
+let OP_NOT = 47;
+let OP_EQ = 48;
+let OP_NE = 49;
+let OP_LT = 50;
+let OP_LE = 51;
+let OP_GT = 52;
+let OP_GE = 53;
+
+let OP_CONCAT = 54;
+let OP_INDEX_GET = 55;
+let OP_INDEX_SET = 56;
+let OP_NEW_LIST = 57;
+let OP_NEW_MAP = 58;
+
+let OP_ITER_NEW = 59;
+let OP_ITER_NEXT = 60;
+
+let OP_IMPORT = 61;
+let OP_LOAD_NATIVE = 62;
+
+let OP_TRY_PUSH = 63;
+let OP_TRY_POP = 64;
+let OP_THROW = 65;
+let OP_MATCH_FAIL = 66;
+
+let OP_LOAD_THIS = 67;
+
+let OP_CLOSURE = 68;
+
+let OP_BAND = 69;
+let OP_BOR = 70;
+let OP_BXOR = 71;
+let OP_SHL = 72;
+let OP_SHR = 73;
+let OP_BNOT = 74;
+
+let OP_INIT_FIELD = 75;
+
+// TypeDesc kinds
+let TD_INT = 0;
+let TD_FLOAT = 1;
+let TD_STR = 2;
+let TD_BOOL = 3;
+let TD_NULL = 4;
+let TD_VOID = 5;
+let TD_ANY = 6;
+let TD_ERROR = 7;
+let TD_CLASS = 8;
+let TD_INTERFACE = 9;
+let TD_ENUM = 10;
+let TD_LIST = 11;
+let TD_MAP = 12;
+let TD_FN = 13;
+let TD_TYPE_PARAM = 14;
+let TD_BOX = 15;
+let TD_PTR = 16;
+
+// Value kinds (for constant pool serialization)
+let VK_NULL = 0;
+let VK_BOOL = 1;
+let VK_INT = 2;
+let VK_FLOAT = 3;
+let VK_REF = 4;
+
+// ================================================================
+//  预置函数表（与 C# Emitter.Prelude 对齐）
+// ================================================================
+
+let PRELUDE = {
+    "print": "print", "println": "println", "readLine": "readLine",
+    "toStr": "toStr", "toInt": "toInt", "toFloat": "toFloat",
+    "len": "len", "typeOf": "typeOf", "sizeof": "sizeof",
+    "readText": "readText", "writeText": "writeText",
+    "readBytes": "readBytes", "readBytesAt": "readBytesAt",
+    "writeBytes": "writeBytes", "ord": "ord", "chr": "chr",
+    "range": "range", "assert": "assert",
+    "List": "List", "Map": "Map", "Box": "Box",
+};
+
+// ================================================================
+//  字节码缓冲区
+// ================================================================
+
+class Buf {
+    var bytes: List;
+    init() { this.bytes = []; }
+    fn len() { return len(this.bytes); }
+
+    fn u8(v) { this.bytes.push(v % 256); }
+
+    fn u16(v) {
+        this.bytes.push(v % 256);
+        this.bytes.push((v / 256) % 256);
+    }
+
+    fn u32(v) {
+        this.bytes.push(v % 256);
+        this.bytes.push((v / 256) % 256);
+        this.bytes.push((v / 65536) % 256);
+        this.bytes.push((v / 16777216) % 256);
+    }
+
+    // 有符号 i32（补码）
+    fn i32(v) {
+        if (v < 0) { v = v + 4294967296; }
+        this.u32(v);
+    }
+
+    // 有符号 i64（补码）
+    fn i64(v) {
+        // 处理负数：取绝对值，编码，然后取补
+        var negative = v < 0;
+        if (negative) {
+            // 对于负数，先编码绝对值，然后取补码
+            // 但要注意 Int.MIN_VALUE 的情况
+            if (v == -9223372036854775807) {
+                // -2^63，特殊处理
+                this.bytes.push(0);
+                this.bytes.push(0);
+                this.bytes.push(0);
+                this.bytes.push(0);
+                this.bytes.push(0);
+                this.bytes.push(0);
+                this.bytes.push(0);
+                this.bytes.push(128);
+                return;
+            }
+            v = -v;
+        }
+        var i = 0;
+        while (i < 8) {
+            this.bytes.push(v % 256);
+            v = v / 256;
+            i = i + 1;
+        }
+        if (negative) {
+            // 取补码：按位取反 + 1
+            var carry = 1;
+            i = 0;
+            while (i < 8) {
+                var b = 255 - this.bytes.get(i) + carry;
+                this.bytes.set(i, b % 256);
+                carry = b / 256;
+                i = i + 1;
+            }
+        }
+    }
+
+    // 双精度浮点 → 8 字节 IEEE-754 小端
+    fn f64(v) {
+        floatBitsToBytes(v, this.bytes);
+    }
+
+    fn patch(pos, target) {
+        this.bytes.set(pos, target % 256);
+        this.bytes.set(pos + 1, (target / 256) % 256);
+        this.bytes.set(pos + 2, (target / 65536) % 256);
+        this.bytes.set(pos + 3, (target / 16777216) % 256);
+    }
+
+    fn getBytes() { return this.bytes; }
+}
+
+// Float → IEEE-754 位模式，直接写入字节列表（8 字节小端）
+fn floatBitsToBytes(v, out) {
+    if (v == 0.0) {
+        // 区分 +0 和 -0
+        if (1.0 / v < 0) {
+            out.push(0); out.push(0); out.push(0); out.push(0);
+            out.push(0); out.push(0); out.push(0); out.push(128);
+        } else {
+            out.push(0); out.push(0); out.push(0); out.push(0);
+            out.push(0); out.push(0); out.push(0); out.push(0);
+        }
+        return;
+    }
+    var sign = 0;
+    if (v < 0) { sign = 1; v = -v; }
+
+    // 特殊情况：NaN / Infinity
+    if (v != v) {
+        // NaN: 0x7FF8000000000000
+        out.push(0); out.push(0); out.push(0); out.push(0);
+        out.push(0); out.push(0); out.push(248); out.push(127);
+        return;
+    }
+    if (v > 1.7976931348623157e+308) {
+        // Infinity
+        if (sign == 1) {
+            out.push(0); out.push(0); out.push(0); out.push(0);
+            out.push(0); out.push(0); out.push(240); out.push(255);
+        } else {
+            out.push(0); out.push(0); out.push(0); out.push(0);
+            out.push(0); out.push(0); out.push(240); out.push(127);
+        }
+        return;
+    }
+
+    // 规范化：找到指数 e 使得 v = 1.mmm * 2^e
+    var exp = 0;
+    var mantissa = v;
+    if (mantissa >= 2.0) {
+        while (mantissa >= 2.0) { mantissa = mantissa / 2.0; exp = exp + 1; }
+    } else if (mantissa < 1.0 && mantissa > 0) {
+        while (mantissa < 1.0) { mantissa = mantissa * 2.0; exp = exp - 1; }
+    }
+    // mantissa 在 [1.0, 2.0)
+    var frac = mantissa - 1.0; // [0, 1)
+
+    // 52 位尾数
+    var m = 0;
+    var i = 0;
+    while (i < 52) {
+        frac = frac * 2.0;
+        if (frac >= 1.0) {
+            m = m * 2 + 1;
+            frac = frac - 1.0;
+        } else {
+            m = m * 2;
+        }
+        i = i + 1;
+    }
+    // 四舍五入
+    if (frac >= 0.5) { m = m + 1; }
+    if (m >= 4503599627370496) { m = m / 2; exp = exp + 1; }
+
+    var biasedExp = exp + 1023;
+
+    // 低 32 位 = m 的低 32 位
+    var lo = m % 4294967296;
+    // 高 32 位 = sign(1) | biasedExp(11) | m 的高 20 位
+    var hiMantissaHigh = m / 4294967296;
+    var hi = biasedExp * 1048576 + hiMantissaHigh;
+    if (sign == 1) { hi = hi + 2147483648; }
+
+    // 小端输出
+    i = 0;
+    var tmp = lo;
+    while (i < 4) {
+        out.push(tmp % 256);
+        tmp = tmp / 256;
+        i = i + 1;
+    }
+    i = 0;
+    tmp = hi;
+    while (i < 4) {
+        out.push(tmp % 256);
+        tmp = tmp / 256;
+        i = i + 1;
+    }
+}
+
+// ================================================================
+//  UTF-8 编码
+// ================================================================
+
+fn encodeUtf8(s) {
+    var bytes = [];
+    var i = 0;
+    while (i < len(s)) {
+        let cp = ord(s.charAt(i));
+        // 检查代理对
+        if (cp >= 55296 && cp <= 56319 && i + 1 < len(s)) {
+            let lo = ord(s.charAt(i + 1));
+            if (lo >= 56320 && lo <= 57343) {
+                let full = 65536 + (cp - 55296) * 1024 + (lo - 56320);
+                bytes.push(240 + full / 262144);
+                bytes.push(128 + (full / 4096) % 64);
+                bytes.push(128 + (full / 64) % 64);
+                bytes.push(128 + full % 64);
+                i = i + 2;
+                continue;
+            }
+        }
+        if (cp < 128) {
+            bytes.push(cp);
+        } else if (cp < 2048) {
+            bytes.push(192 + cp / 64);
+            bytes.push(128 + cp % 64);
+        } else if (cp < 65536) {
+            bytes.push(224 + cp / 4096);
+            bytes.push(128 + (cp / 64) % 64);
+            bytes.push(128 + cp % 64);
+        } else {
+            bytes.push(240 + cp / 262144);
+            bytes.push(128 + (cp / 4096) % 64);
+            bytes.push(128 + (cp / 64) % 64);
+            bytes.push(128 + cp % 64);
+        }
+        i = i + 1;
+    }
+    return bytes;
+}
+
+// ================================================================
+//  作用域 / 符号
+// ================================================================
+
+class Scope {
+    var parent: Scope;
+    var vars: Map;
+    init(parent) {
+        this.parent = parent;
+        this.vars = {};
+    }
+    fn find(name) {
+        if (this.vars.has(name)) { return this.vars.get(name); }
+        if (this.parent != null) { return this.parent.find(name); }
+        return null;
+    }
+    fn findOwn(name) {
+        if (this.vars.has(name)) { return this.vars.get(name); }
+        return null;
+    }
+}
+
+class Upvalue {
+    var isLocal: Bool;
+    var isGlobal: Bool;
+    var index: Int;
+    var type: TypeSym?;   // 被捕获变量的类型（取地址时用）
+    init(isLocal, isGlobal, index, t) {
+        this.isLocal = isLocal; this.isGlobal = isGlobal; this.index = index;
+        this.type = t;
+    }
+}
+
+class Sym {
+    var name: Str;
+    var kind: Str;    // "local" / "global"
+    var index: Int;
+    var isConst: Bool;
+    var isLet: Bool;
+    var type: TypeSym?;   // 声明时的类型（用于取地址）
+    init(name, kind, index, isConst, isLet) {
+        this.name = name; this.kind = kind; this.index = index;
+        this.isConst = isConst; this.isLet = isLet;
+    }
+}
+
+// ================================================================
+//  类型符号（类 / 枚举 / 接口）
+// ================================================================
+
+class TypeSym {
+    var name: Str;
+    var kind: Str;       // "class" / "enum" / "interface"
+    var classIndex: Int;
+    var enumIndex: Int;
+    var interfaceId: Int;
+    var decl: Any;       // AST 节点
+    var fieldNames: List;
+    var interfaceIds: List;
+    var methods: List;    // [{name, arity}]
+    var ownMethods: Map;  // name → true
+    var virtualMethods: Map;
+    var hasInit: Bool;
+    var baseSym: TypeSym;
+    var ownInitArity: Int;
+    var hasAnyInit: Bool;
+    var hasAnyDefaults: Bool;
+    var ownDefaults: Bool;
+    var isStruct: Bool;
+
+    init(name, kind) {
+        this.name = name; this.kind = kind;
+        this.classIndex = -1; this.enumIndex = -1; this.interfaceId = -1;
+        this.decl = null; this.fieldNames = []; this.interfaceIds = [];
+        this.methods = []; this.ownMethods = {}; this.virtualMethods = {};
+        this.hasInit = false; this.baseSym = null;
+        this.ownInitArity = -1; this.hasAnyInit = false;
+        this.hasAnyDefaults = false; this.ownDefaults = false;
+        this.isStruct = false;
+    }
+}
+
+// ================================================================
+//  循环 / try 上下文
+// ================================================================
+
+class LoopCtx {
+    var continueTarget: Int;
+    var tryDepth: Int;
+    var label: Str;
+    var isSwitch: Bool;
+    var breakJumps: List;
+    var continueJumps: List;
+    init() {
+        this.continueTarget = 0; this.tryDepth = 0;
+        this.label = ""; this.isSwitch = false;
+        this.breakJumps = []; this.continueJumps = [];
+    }
+}
+
+class TryCtx {
+    var entryActive: Bool;
+    var finallyBlock: Any;
+    var inFinally: Bool;
+    init() {
+        this.entryActive = false; this.finallyBlock = null; this.inFinally = false;
+    }
+}
+
+// ================================================================
+//  函数编译上下文
+// ================================================================
+
+class FnCtx {
+    var name: Str;
+    var arity: Int;
+    var isMethod: Bool;
+    var isModuleInit: Bool;
+    var modulePath: Str;
+    var parent: FnCtx;
+    var code: Buf;
+    var constants: List;     // [{kind, value}]
+    var constMap: Map;       // key → index
+    var upvalues: List;      // [{isLocal, isGlobal, index}]
+    var localCount: Int;
+    var depth: Int;
+    var maxDepth: Int;
+    var scope: Scope;
+    var lines: List;         // [{ip, line}]
+    var loops: List;
+    var tries: List;
+    var typeParams: Map;     // name → true
+    var paramNames: List;
+
+    init(name, arity, isMethod, modulePath, parent) {
+        this.name = name; this.arity = arity;
+        this.isMethod = isMethod; this.isModuleInit = false;
+        this.modulePath = modulePath; this.parent = parent;
+        this.code = Buf(); this.constants = []; this.constMap = {};
+        this.upvalues = []; this.localCount = 0;
+        this.depth = 0; this.maxDepth = 0;
+        this.scope = Scope(null); this.lines = [];
+        this.loops = []; this.tries = [];
+        this.typeParams = {}; this.paramNames = [];
+    }
+}
+
+// ================================================================
+//  函数镜像（编译产物）
+// ================================================================
+
+class FnImage {
+    var name: Str;
+    var arity: Int;
+    var code: List;         // List<Int> 字节
+    var constants: List;    // [{kind, value}]
+    var localCount: Int;
+    var maxStack: Int;
+    var lineIps: List;
+    var lineNums: List;
+    var upvalues: List;     // [{isLocal, isGlobal, index}]
+    var modulePath: Str;
+    var isMethod: Bool;
+    var paramNames: List;
+}
+
+// ================================================================
+//  类 / 枚举镜像
+// ================================================================
+
+class ClassImage {
+    var name: Str;
+    var baseIndex: Int;
+    var interfaceIds: List;
+    var fieldNames: List;
+    var fieldCount: Int;
+    var isAbstract: Bool;
+    var isStruct: Bool;
+    var methods: List;       // [{name, funcIndex}]
+    var staticMethods: List; // [{name, funcIndex}]
+    var staticFieldNames: List;
+    var typeParams: List;
+    init(name) {
+        this.name = name; this.baseIndex = -1;
+        this.interfaceIds = []; this.fieldNames = [];
+        this.fieldCount = 0; this.isAbstract = false; this.isStruct = false;
+        this.methods = []; this.staticMethods = [];
+        this.staticFieldNames = []; this.typeParams = [];
+    }
+}
+
+class EnumImage {
+    var name: Str;
+    var caseNames: List;
+    var caseArities: List;
+    var typeParams: List;
+    init(name) {
+        this.name = name; this.caseNames = [];
+        this.caseArities = []; this.typeParams = [];
+    }
+}
+
+class InterfaceImage {
+    var id: Int;
+    var name: Str;
+    var methodNames: List;
+    init(id, name) {
+        this.id = id; this.name = name; this.methodNames = [];
+    }
+}
+
+class TypeDesc {
+    var kind: Int;
+    var classIndex: Int;
+    var interfaceId: Int;
+    var enumIndex: Int;
+    var args: List;
+    init(kind) {
+        this.kind = kind; this.classIndex = -1;
+        this.interfaceId = -1; this.enumIndex = -1; this.args = [];
+    }
+}
+
+// ================================================================
+//  程序级共享状态
+// ================================================================
+
+// 跨模块共享的接口表与 native 名表。ikd 的 List/Map 是引用语义，
+// 多个 Emitter 通过 bindState 别名到同一实例即可共享，索引全局一致。
+pub class ProgramState {
+    var interfaces: Map;
+    var interfaceList: List;
+    var nativeNames: List;
+    var nativeIndex: Map;
+
+    init() {
+        this.interfaces = {};
+        this.interfaceList = [];
+        this.nativeNames = [];
+        this.nativeIndex = {};
+    }
+}
+
+// ================================================================
+//  发射器
+// ================================================================
+
+class Emitter {
+    var path: Str;
+    var name: Str;
+    var entryPath: Str;     // 用户传入的入口路径（可相对）；模块名/路径用绝对路径
+    var unit: Any;          // BlockStmt (from parser)
+
+    // 模块级表
+    var constants: List;    // 模块常量池 [{kind, value}]
+    var constMap: Map;
+    var globals: Map;       // name → globalIndex
+    var globalNames: List;
+    var exports: List;
+    var imports: List;
+    var importMap: Map;     // path → index
+    var functions: List;    // List<FnImage>（null 占位）
+    var classes: List;      // List<ClassImage>
+    var enums: List;        // List<EnumImage>
+    var typeDescs: List;    // List<TypeDesc>
+    var types: Map;         // name → TypeSym
+    var globalScope: Scope;
+
+    // 宏
+    var macros: Map;        // name → MacroDecl AST
+    var macroExpanding: Map;
+    var macroFrames: List;  // stack of Map<name, expr>
+
+    // 当前状态
+    var ctx: FnCtx;
+    var currentClass: Any;  // ClassDecl AST
+    var lastIsPtr: Bool;    // 上一条表达式是否为指针（用于 p±n、p−q）
+
+    // 程序级
+    var interfaces: Map;    // name → id
+    var interfaceList: List; // List<InterfaceImage>
+    var nativeNames: List;
+    var nativeIndex: Map;
+
+    init(path, name, unit) {
+        this.path = path; this.name = name; this.unit = unit;
+        this.entryPath = path;
+        this.constants = []; this.constMap = {};
+        this.globals = {}; this.globalNames = []; this.exports = [];
+        this.imports = []; this.importMap = {};
+        this.functions = []; this.classes = []; this.enums = [];
+        this.typeDescs = []; this.types = {};
+        this.globalScope = Scope(null);
+        this.macros = {}; this.macroExpanding = {}; this.macroFrames = [];
+        this.ctx = null; this.currentClass = null; this.lastIsPtr = false;
+        this.interfaces = {}; this.interfaceList = [];
+        this.nativeNames = []; this.nativeIndex = {};
+    }
+
+    // 让多个模块共享同一份程序级状态（接口表 + native 表）。
+    // ikd 的 List/Map 是引用语义，替换字段即让后续 push/set 落到共享容器上。
+    fn bindState(st) {
+        this.interfaces = st.get("interfaces");
+        this.interfaceList = st.get("interfaceList");
+        this.nativeNames = st.get("nativeNames");
+        this.nativeIndex = st.get("nativeIndex");
+    }
+
+    // ---- 低层发射 ----
+
+    fn d(delta) {
+        this.ctx.depth = this.ctx.depth + delta;
+        if (this.ctx.depth > this.ctx.maxDepth) { this.ctx.maxDepth = this.ctx.depth; }
+        if (this.ctx.depth < 0) { this.ctx.depth = 0; }
+    }
+
+    fn setDepth(dd) {
+        this.ctx.depth = dd;
+        if (dd > this.ctx.maxDepth) { this.ctx.maxDepth = dd; }
+    }
+
+    fn emitOp(op) { this.ctx.code.u8(op); }
+    fn emitU8(v) { this.ctx.code.u8(v); }
+    fn emitU16(v) { this.ctx.code.u16(v); }
+    fn emitU32(v) { this.ctx.code.u32(v); }
+
+    fn emitJump(op) {
+        this.emitOp(op);
+        let pos = this.ctx.code.len();
+        this.emitU32(0);
+        return pos;
+    }
+
+    fn patch(pos) { this.patchTo(pos, this.ctx.code.len()); }
+
+    fn patchTo(pos, target) {
+        this.ctx.code.patch(pos, target);
+    }
+
+    fn markLine(node) {
+        let line = this.getLine(node.start);
+        let lines = this.ctx.lines;
+        if (len(lines) > 0) {
+            let last = lines.get(len(lines) - 1);
+            if (last.get("ip") == this.ctx.code.len() && last.get("line") == line) { return; }
+        }
+        this.ctx.lines.push({"ip": this.ctx.code.len(), "line": line});
+    }
+
+    fn getLine(off) {
+        // 用源码计算行号（简单的换行计数）
+        return offToLine(this.src, off);
+    }
+
+    // push 类指令（净 +1 栈深）
+    fn push(op) { this.emitOp(op); this.d(1); }
+    fn pushU16(op, a) { this.emitOp(op); this.emitU16(a); this.d(1); }
+    fn pushU32(op, a) { this.emitOp(op); this.emitU32(a); this.d(1); }
+    fn pop(op) { this.emitOp(op); this.d(-1); }
+    fn popU16(op, a) { this.emitOp(op); this.emitU16(a); this.d(-1); }
+    fn popU32(op, a) { this.emitOp(op); this.emitU32(a); this.d(-1); }
+    fn keep(op) { this.emitOp(op); }
+    fn keepU16(op, a) { this.emitOp(op); this.emitU16(a); }
+    fn keepU32(op, a) { this.emitOp(op); this.emitU32(a); }
+    fn keepU8(v) { this.emitU8(v); }
+
+    // ---- 常量池 ----
+
+    fn constIndex(kind, value) {
+        var key = "";
+        if (kind == "null") { key = "n"; }
+        else if (kind == "bool") { key = if (value) { "b1" } else { "b0" }; }
+        else if (kind == "int") { key = "i" + toStr(value); }
+        else if (kind == "float") { key = "f" + toStr(value); }
+        else if (kind == "str") { key = "s" + value; }
+
+        if (this.ctx.constMap.has(key)) { return this.ctx.constMap.get(key); }
+        let idx = len(this.ctx.constants);
+        this.ctx.constants.push({"kind": kind, "value": value});
+        this.ctx.constMap.set(key, idx);
+        return idx;
+    }
+
+    fn nameIndex(name) {
+        if (this.constMap.has(name)) { return this.constMap.get(name); }
+        let idx = len(this.constants);
+        this.constants.push({"kind": "str", "value": name});
+        this.constMap.set(name, idx);
+        return idx;
+    }
+
+    fn nativeIdx(name) {
+        if (this.nativeIndex.has(name)) { return this.nativeIndex.get(name); }
+        let idx = len(this.nativeNames);
+        this.nativeNames.push(name);
+        this.nativeIndex.set(name, idx);
+        return idx;
+    }
+
+    fn typeDescOfKind(kind) {
+        var i = 0;
+        while (i < len(this.typeDescs)) {
+            let td = this.typeDescs.get(i);
+            if (td.kind == kind && len(td.args) == 0) { return i; }
+            i = i + 1;
+        }
+        let td = TypeDesc(kind);
+        if (kind == "Ptr") { td.args = [TypeDesc(TD_ANY)]; }
+        this.typeDescs.push(td);
+        return len(this.typeDescs) - 1;
+    }
+
+    fn resolveTypeDesc(typeNode) {
+        if (typeNode == null) { return TypeDesc(TD_ANY); }
+        let nm = typeNode.name;
+        if (nm == "Int") { return TypeDesc(TD_INT); }
+        if (nm == "Float") { return TypeDesc(TD_FLOAT); }
+        if (nm == "Str") { return TypeDesc(TD_STR); }
+        if (nm == "Bool") { return TypeDesc(TD_BOOL); }
+        if (nm == "Null") { return TypeDesc(TD_NULL); }
+        if (nm == "Void") { return TypeDesc(TD_VOID); }
+        if (nm == "Any") { return TypeDesc(TD_ANY); }
+        if (nm == "List") {
+            let d = TypeDesc(TD_LIST);
+            return d;
+        }
+        if (nm == "Map") { return TypeDesc(TD_MAP); }
+        if (nm == "Fn") { return TypeDesc(TD_FN); }
+        if (nm == "Ptr") {
+            let d = TypeDesc(TD_PTR);
+            let a = typeNode.args.get(0);
+            if (a != null) { d.args = [this.resolveTypeDesc(a)]; }
+            return d;
+        }
+        if (nm == "Box" && !this.types.has("Box")) { return TypeDesc(TD_BOX); }
+
+        if (this.types.has(nm)) {
+            let ts = this.types.get(nm);
+            if (ts.kind == "class") {
+                let d = TypeDesc(TD_CLASS);
+                d.classIndex = ts.classIndex;
+                return d;
+            }
+            if (ts.kind == "enum") {
+                let d = TypeDesc(TD_ENUM);
+                d.enumIndex = ts.enumIndex;
+                return d;
+            }
+            if (ts.kind == "interface") {
+                let d = TypeDesc(TD_INTERFACE);
+                d.interfaceId = ts.interfaceId;
+                return d;
+            }
+        }
+
+        if (this.interfaces.has(nm)) {
+            let d = TypeDesc(TD_INTERFACE);
+            d.interfaceId = this.interfaces.get(nm);
+            return d;
+        }
+
+        if (this.ctx.typeParams.has(nm)) { return TypeDesc(TD_TYPE_PARAM); }
+
+        return TypeDesc(TD_ANY);
+    }
+
+    fn typeDescIndex(typeNode) {
+        let d = this.resolveTypeDesc(typeNode);
+        var i = 0;
+        while (i < len(this.typeDescs)) {
+            let c = this.typeDescs.get(i);
+            if (c.kind == d.kind && c.classIndex == d.classIndex &&
+                c.enumIndex == d.enumIndex && c.interfaceId == d.interfaceId &&
+                len(c.args) == 0 && len(d.args) == 0) {
+                return i;
+            }
+            i = i + 1;
+        }
+        this.typeDescs.push(d);
+        return len(this.typeDescs) - 1;
+    }
+
+    // ---- 作用域 ----
+
+    fn pushScope() {
+        this.ctx.scope = Scope(this.ctx.scope);
+    }
+
+    fn popScope() {
+        if (this.ctx.scope.parent != null) {
+            this.ctx.scope = this.ctx.scope.parent;
+        }
+    }
+
+    fn declareLocal(name, isConst, isLet) {
+        let sym = Sym(name, "local", this.ctx.localCount, isConst, isLet);
+        this.ctx.localCount = this.ctx.localCount + 1;
+        this.ctx.scope.vars.set(name, sym);
+        return sym;
+    }
+
+    fn newTemp() {
+        let t = this.ctx.localCount;
+        this.ctx.localCount = this.ctx.localCount + 1;
+        return t;
+    }
+
+    fn isAtModuleLevel() {
+        return this.ctx.isModuleInit && this.ctx.scope == this.globalScope;
+    }
+
+    fn declareGlobal(name, isConst, isLet, exported) {
+        let idx = len(this.globalNames);
+        let sym = Sym(name, "global", idx, isConst, isLet);
+        this.globalNames.push(name);
+        this.globals.set(name, idx);
+        this.globalScope.vars.set(name, sym);
+        if (exported) { this.exports.push(name); }
+        return sym;
+    }
+
+    fn lookupValue(ctx, name) {
+        return ctx.scope.find(name);
+    }
+
+    fn addUpvalue(ctx, isLocal, isGlobal, index) {
+        var i = 0;
+        while (i < len(ctx.upvalues)) {
+            let e = ctx.upvalues.get(i);
+            if (e.isLocal == isLocal && e.isGlobal == isGlobal && e.index == index) {
+                return i;
+            }
+            i = i + 1;
+        }
+        ctx.upvalues.push(Upvalue(isLocal, isGlobal, index, null));
+        return len(ctx.upvalues) - 1;
+    }
+
+    fn resolveUpvalue(ctx, name) {
+        if (ctx.parent == null) { return -1; }
+        let sym = this.lookupValue(ctx.parent, name);
+        if (sym != null) {
+            if (sym.kind == "global") { return -1; }
+            return this.addUpvalue(ctx, true, false, sym.index);
+        }
+        let outer = this.resolveUpvalue(ctx.parent, name);
+        if (outer < 0) { return -1; }
+        return this.addUpvalue(ctx, false, false, outer);
+    }
+
+    // sizeof(内置类型名) → 字节数；不可折叠时返回 -1（与 C# TryFoldTypeSize 对齐）
+    fn tryFoldTypeSize(e) {
+        if (typeOf(e) != "NameExpr") { return -1; }
+        let n = e.name;
+        if (len(n) == 0) { return -1; }
+        if (this.types.has(n) || this.globals.has(n)) { return -1; }
+        if (this.lookupValue(this.ctx, n) != null) { return -1; }
+        if (this.resolveUpvalue(this.ctx, n) >= 0) { return -1; }
+        if (n == "Null") { return 0; }
+        if (n == "Bool") { return 1; }
+        if (n == "Int") { return 8; }
+        if (n == "Float") { return 8; }
+        if (n == "Str") { return 16; }
+        if (n == "List") { return 16; }
+        if (n == "Map") { return 16; }
+        if (n == "Fn") { return 48; }
+        if (n == "Range") { return 24; }
+        if (n == "Error") { return 24; }
+        if (n == "Box") { return 24; }
+        return -1;
+    }
+
+    // ---- 声明阶段 ----
+
+    fn declare() {
+        var i = 0;
+        while (i < len(this.unit.stmts)) {
+            let stmt = this.unit.stmts.get(i);
+            if (typeOf(stmt) == "ClassDecl") {
+                let c = stmt;
+                if (c.isStruct) {
+                    if (this.types.has(c.name) || this.globalScope.findOwn(c.name) != null) {
+                        // 重复定义，跳过
+                    } else {
+                        this.declareGlobal(c.name, true, false, c.isPub);
+                        let ts = TypeSym(c.name, "class");
+                        ts.classIndex = len(this.classes);
+                        ts.decl = c;
+                        ts.isStruct = true;
+                        this.types.set(c.name, ts);
+                        this.classes.push(ClassImage(c.name));
+                    }
+                } else {
+                    if (this.types.has(c.name) || this.globalScope.findOwn(c.name) != null) {
+                        // 重复定义，跳过
+                    } else {
+                        this.declareGlobal(c.name, true, false, c.isPub);
+                        let ts = TypeSym(c.name, "class");
+                        ts.classIndex = len(this.classes);
+                        ts.decl = c;
+                        ts.isStruct = false;
+                        this.types.set(c.name, ts);
+                        this.classes.push(ClassImage(c.name));
+                    }
+                }
+            } else if (typeOf(stmt) == "EnumDecl") {
+                let e = stmt;
+                if (!this.types.has(e.name)) {
+                    this.declareGlobal(e.name, true, false, e.isPub);
+                    let ts = TypeSym(e.name, "enum");
+                    ts.enumIndex = len(this.enums);
+                    ts.decl = e;
+                    this.types.set(e.name, ts);
+                    this.enums.push(EnumImage(e.name));
+                }
+            } else if (typeOf(stmt) == "InterfaceDecl") {
+                let iface = stmt;
+                if (!this.types.has(iface.name)) {
+                    var id = -1;
+                    if (this.interfaces.has(iface.name)) {
+                        id = this.interfaces.get(iface.name);
+                    } else {
+                        id = len(this.interfaceList);
+                        this.interfaces.set(iface.name, id);
+                        let iimg = InterfaceImage(id, iface.name);
+                        var mmi = 0;
+                        while (mmi < len(iface.members)) {
+                            let mem = iface.members.get(mmi);
+                            if (typeOf(mem) == "MethodDecl") { iimg.methodNames.push(mem.name); }
+                            mmi = mmi + 1;
+                        }
+                        this.interfaceList.push(iimg);
+                    }
+                    let ts = TypeSym(iface.name, "interface");
+                    ts.interfaceId = id;
+                    ts.decl = iface;
+                    this.types.set(iface.name, ts);
+                }
+            }
+            i = i + 1;
+        }
+
+        // 填充类信息
+        i = 0;
+        while (i < len(this.unit.stmts)) {
+            let stmt = this.unit.stmts.get(i);
+            if (typeOf(stmt) == "ClassDecl") {
+                let c = stmt;
+                if (this.types.has(c.name)) {
+                    this.fillClass(this.types.get(c.name), c);
+                }
+            }
+            i = i + 1;
+        }
+
+        // 填充枚举信息
+        i = 0;
+        while (i < len(this.unit.stmts)) {
+            let stmt = this.unit.stmts.get(i);
+            if (typeOf(stmt) == "EnumDecl") {
+                let e = stmt;
+                if (this.types.has(e.name)) {
+                    let ts = this.types.get(e.name);
+                    let img = this.enums.get(ts.enumIndex);
+                    var j = 0;
+                    while (j < len(e.cases)) {
+                        img.caseNames.push(e.cases.get(j).name);
+                        img.caseArities.push(len(e.cases.get(j).payload));
+                        j = j + 1;
+                    }
+                }
+            }
+            i = i + 1;
+        }
+
+        // 声明 import / fn / var
+        i = 0;
+        while (i < len(this.unit.stmts)) {
+            let stmt = this.unit.stmts.get(i);
+            if (typeOf(stmt) == "ImportStmt") {
+                let im = stmt;
+                let alias = if (im.alias != null) { im.alias } else { this.defaultAlias(im.path) };
+                if (!this.importMap.has(im.path)) {
+                    let idx = len(this.imports);
+                    this.imports.push(im.path);
+                    this.importMap.set(im.path, idx);
+                }
+                if (!this.globalScope.findOwn(alias) != null && !this.types.has(alias)) {
+                    this.declareGlobal(alias, true, false, false);
+                }
+            } else if (typeOf(stmt) == "FnDecl") {
+                let f = stmt;
+                this.declareGlobal(f.name, true, false, f.isPub);
+            } else if (typeOf(stmt) == "VarDeclStmt") {
+                let v = stmt;
+                this.declareGlobal(v.name, v.kind == "Const", v.kind == "Let", false);
+            }
+            i = i + 1;
+        }
+    }
+
+    fn defaultAlias(path) {
+        if (len(path) >= 4 && path.charAt(0) == "s" && path.charAt(1) == "t" &&
+            path.charAt(2) == "d" && path.charAt(3) == ".") {
+            // std.xxx → xxx
+            var i = 4;
+            var r = "";
+            while (i < len(path)) { r = r + path.charAt(i); i = i + 1; }
+            return r;
+        }
+        // 取文件名（去扩展名）
+        var lastSlash = -1;
+        var j = 0;
+        while (j < len(path)) {
+            if (path.charAt(j) == "/" || path.charAt(j) == "\\") { lastSlash = j; }
+            j = j + 1;
+        }
+        var fname = "";
+        var k = lastSlash + 1;
+        while (k < len(path)) { fname = fname + path.charAt(k); k = k + 1; }
+        // 去 .ikd
+        var dotPos = -1;
+        j = 0;
+        while (j < len(fname)) {
+            if (fname.charAt(j) == ".") { dotPos = j; }
+            j = j + 1;
+        }
+        if (dotPos >= 0) {
+            var r = "";
+            j = 0;
+            while (j < dotPos) { r = r + fname.charAt(j); j = j + 1; }
+            return r;
+        }
+        return fname;
+    }
+
+    fn fillClass(ts, c) {
+        let img = this.classes.get(ts.classIndex);
+        var baseIndex = -1;
+        var interfaceIds = [];
+
+        // 基类
+        if (c.baseType != null && c.baseType.name != "") {
+            let bn = c.baseType.name;
+            if (this.types.has(bn)) {
+                let bt = this.types.get(bn);
+                if (bt.kind == "class") {
+                    baseIndex = bt.classIndex;
+                    ts.baseSym = bt;
+                    ts.hasAnyInit = bt.hasAnyInit;
+                    ts.hasAnyDefaults = bt.hasAnyDefaults;
+                    var mi = 0;
+                    while (mi < len(bt.methods)) {
+                        let m = bt.methods.get(mi);
+                        var found = false;
+                        var j = 0;
+                        while (j < len(ts.methods)) {
+                            if (ts.methods.get(j).get("name") == m.get("name")) { found = true; break; }
+                            j = j + 1;
+                        }
+                        if (!found) { ts.methods.push(m); }
+                        mi = mi + 1;
+                    }
+                    var fi = 0;
+                    while (fi < len(bt.fieldNames)) {
+                        ts.fieldNames.push(bt.fieldNames.get(fi));
+                        fi = fi + 1;
+                    }
+                    var ii = 0;
+                    while (ii < len(bt.interfaceIds)) {
+                        if (!ts.interfaceIds.contains(bt.interfaceIds.get(ii))) {
+                            ts.interfaceIds.push(bt.interfaceIds.get(ii));
+                        }
+                        ii = ii + 1;
+                    }
+                } else if (bt.kind == "interface") {
+                    // 冒号后第一个是接口：等价于 implements
+                    if (!ts.interfaceIds.contains(bt.interfaceId)) { ts.interfaceIds.push(bt.interfaceId); }
+                    if (!interfaceIds.contains(bt.interfaceId)) { interfaceIds.push(bt.interfaceId); }
+                }
+            }
+        }
+
+        // 接口
+        var ii2 = 0;
+        while (ii2 < len(c.ifaces)) {
+            let iface = c.ifaces.get(ii2);
+            var foundId = -1;
+            if (this.types.has(iface.name)) {
+                let isym = this.types.get(iface.name);
+                if (isym.kind == "interface") { foundId = isym.interfaceId; }
+            }
+            if (foundId < 0 && this.interfaces.has(iface.name)) {
+                foundId = this.interfaces.get(iface.name);
+            }
+            if (foundId >= 0) {
+                if (!interfaceIds.contains(foundId)) { interfaceIds.push(foundId); }
+                if (!ts.interfaceIds.contains(foundId)) { ts.interfaceIds.push(foundId); }
+            }
+            ii2 = ii2 + 1;
+        }
+
+        // 字段
+        var mi2 = 0;
+        while (mi2 < len(c.members)) {
+            let m = c.members.get(mi2);
+            if (typeOf(m) == "FieldDecl" && m.isStatic != true) {
+                let fd = m;
+                var dup = false;
+                var fi2 = 0;
+                while (fi2 < len(ts.fieldNames)) {
+                    if (ts.fieldNames.get(fi2) == fd.name) { dup = true; break; }
+                    fi2 = fi2 + 1;
+                }
+                if (!dup) {
+                    ts.fieldNames.push(fd.name);
+                    if (fd.value != null) {
+                        ts.hasAnyDefaults = true;
+                        ts.ownDefaults = true;
+                    }
+                }
+            }
+            mi2 = mi2 + 1;
+        }
+
+        // struct
+        if (c.isStruct) {
+            ts.ownInitArity = len(ts.fieldNames);
+            ts.hasInit = true;
+            ts.hasAnyInit = true;
+            ts.hasAnyDefaults = false;
+            ts.ownDefaults = false;
+        }
+
+        // 方法
+        var mi3 = 0;
+        while (mi3 < len(c.members)) {
+            let m = c.members.get(mi3);
+            if (typeOf(m) == "MethodDecl") {
+                let md = m;
+                let arity2 = len(md.params);
+                var found2 = false;
+                var j2 = 0;
+                while (j2 < len(ts.methods)) {
+                    if (ts.methods.get(j2).get("name") == md.name) {
+                        ts.methods.set(j2, {"name": md.name, "arity": arity2});
+                        found2 = true;
+                        break;
+                    }
+                    j2 = j2 + 1;
+                }
+                if (!found2) { ts.methods.push({"name": md.name, "arity": arity2}); }
+                ts.ownMethods.set(md.name, true);
+                if (md.isCtor || md.name == "init") {
+                    ts.ownInitArity = arity2;
+                    ts.hasInit = true;
+                    ts.hasAnyInit = true;
+                }
+                // virtual/override/abstract → 可覆盖
+                // (简化：暂不检查 override 合法性)
+            }
+            mi3 = mi3 + 1;
+        }
+
+        img.baseIndex = baseIndex;
+        img.interfaceIds = interfaceIds;
+        img.fieldNames = ts.fieldNames;
+        img.fieldCount = len(ts.fieldNames);
+        img.isStruct = c.isStruct;
+        img.isAbstract = c.isAbstract;
+        img.typeParams = c.typeParams;
+    }
+
+    // ---- 发射入口 ----
+
+    var src: Str;
+
+    fn emitModule(src) {
+        this.src = src;
+        let initIndex = this.reserveFunction();
+        let init = FnCtx("<init>", 0, false, this.path, null);
+        init.isModuleInit = true;
+        init.scope = this.globalScope;
+        init.lines.push({"ip": 0, "line": 1});
+        this.ctx = init;
+
+        // 登记宏
+        var i = 0;
+        while (i < len(this.unit.stmts)) {
+            let stmt = this.unit.stmts.get(i);
+            if (typeOf(stmt) == "MacroDecl") {
+                let md = stmt;
+                this.macros.set(md.name, md);
+            }
+            i = i + 1;
+        }
+
+        // import
+        i = 0;
+        while (i < len(this.unit.stmts)) {
+            let stmt = this.unit.stmts.get(i);
+            if (typeOf(stmt) == "ImportStmt") {
+                let im = stmt;
+                this.markLine(im);
+                if (this.importMap.has(im.path)) {
+                    let idx = this.importMap.get(im.path);
+                    this.pushU32(OP_IMPORT, idx);
+                    let alias = if (im.alias != null) { im.alias } else { this.defaultAlias(im.path) };
+                    if (this.globals.has(alias)) {
+                        let g = this.globals.get(alias);
+                        this.popU32(OP_DEF_GLOBAL_CELL, g);
+                    } else {
+                        this.pop(OP_POP);
+                    }
+                }
+            }
+            i = i + 1;
+        }
+
+        // 顶层函数
+        i = 0;
+        while (i < len(this.unit.stmts)) {
+            let stmt = this.unit.stmts.get(i);
+            if (typeOf(stmt) == "FnDecl") {
+                this.emitTopLevelFn(stmt);
+            }
+            i = i + 1;
+        }
+
+        // 其余语句
+        i = 0;
+        while (i < len(this.unit.stmts)) {
+            let stmt = this.unit.stmts.get(i);
+            if (typeOf(stmt) == "ImportStmt" || typeOf(stmt) == "FnDecl") {
+                // 已处理
+            } else if (typeOf(stmt) == "ClassDecl") {
+                this.emitClassDecl(stmt);
+            } else if (typeOf(stmt) == "EnumDecl") {
+                this.emitEnumDecl(stmt);
+            } else if (typeOf(stmt) == "InterfaceDecl") {
+                // 仅编译期
+            } else {
+                this.emitStatement(stmt);
+            }
+            i = i + 1;
+        }
+
+        this.push(OP_NULL);
+        this.pop(OP_RETURN);
+        this.fillFunction(initIndex, init);
+        this.ctx = null;
+    }
+
+    fn reserveFunction() {
+        let idx = len(this.functions);
+        this.functions.push(null);
+        return idx;
+    }
+
+    fn fillFunction(index, fnCtx) {
+        // 构建行号表
+        var lineIps = [0];
+        var lineNums = [1];
+        if (len(fnCtx.lines) > 0) {
+            lineNums.set(0, fnCtx.lines.get(0).get("line"));
+        }
+        var i = 0;
+        while (i < len(fnCtx.lines)) {
+            let l = fnCtx.lines.get(i);
+            lineIps.push(l.get("ip"));
+            lineNums.push(l.get("line"));
+            i = i + 1;
+        }
+
+        let fnImg = FnImage();
+        fnImg.name = fnCtx.name;
+        fnImg.arity = fnCtx.arity;
+        fnImg.code = fnCtx.code.getBytes();
+        fnImg.constants = fnCtx.constants;
+        fnImg.localCount = fnCtx.localCount;
+        fnImg.maxStack = fnCtx.maxDepth + 8;
+        fnImg.lineIps = lineIps;
+        fnImg.lineNums = lineNums;
+        fnImg.upvalues = fnCtx.upvalues;
+        fnImg.modulePath = fnCtx.modulePath;
+        fnImg.isMethod = fnCtx.isMethod;
+        fnImg.paramNames = fnCtx.paramNames;
+        this.functions.set(index, fnImg);
+    }
+
+    fn emitClosureOp(funcIndex, fnCtx) {
+        this.emitOp(OP_CLOSURE);
+        this.emitU32(funcIndex);
+        this.emitU8(len(fnCtx.upvalues));
+        var i = 0;
+        while (i < len(fnCtx.upvalues)) {
+            let u = fnCtx.upvalues.get(i);
+            var flags = 0;
+            if (u.isLocal) { flags = flags + 1; }
+            if (u.isGlobal) { flags = flags + 2; }
+            this.emitU8(flags);
+            this.emitU16(u.index);
+            i = i + 1;
+        }
+        this.d(1);
+    }
+
+    fn emitTopLevelFn(f) {
+        let fnCtx = this.compileFn(f.name, f.params, f.returnType, f.body, null, false);
+        let index = this.reserveFunction();
+        this.fillFunction(index, fnCtx);
+        if (this.globals.has(f.name)) {
+            let g = this.globals.get(f.name);
+            this.emitClosureOp(index, fnCtx);
+            this.popU32(OP_DEF_GLOBAL_CELL, g);
+        }
+    }
+
+    fn compileFn(name, params, returnType, body, parent, isMethod) {
+        let saved = this.ctx;
+        let ctx = FnCtx(name, len(params), isMethod, this.path, parent);
+        if (parent != null) {
+            // 继承父类型参数
+            let keys = parent.typeParams.keys();
+            var ki = 0;
+            while (ki < len(keys)) {
+                ctx.typeParams.set(keys.get(ki), true);
+                ki = ki + 1;
+            }
+        }
+        ctx.paramNames = [];
+        var pi = 0;
+        while (pi < len(params)) {
+            ctx.paramNames.push(params.get(pi).name);
+            pi = pi + 1;
+        }
+
+        this.ctx = ctx;
+        this.pushScope();
+        var pi2 = 0;
+        while (pi2 < len(params)) {
+            this.declareLocal(params.get(pi2).name, false, false);
+            pi2 = pi2 + 1;
+        }
+
+        // 形参装箱成 Cell
+        var pi3 = 0;
+        while (pi3 < len(params)) {
+            this.pushU16(OP_LOAD_LOCAL, pi3);
+            this.popU16(OP_DEF_LOCAL_CELL, pi3);
+            pi3 = pi3 + 1;
+        }
+
+        this.emitBlockStatements(body);
+        this.push(OP_NULL);
+        this.pop(OP_RETURN);
+        this.popScope();
+        this.ctx = saved;
+        return ctx;
+    }
+
+    // ---- 语句发射 ----
+
+    fn emitStatement(stmt) {
+        if (stmt == null) { return; }
+        this.markLine(stmt);
+        let X = this.ctx.depth;
+
+        if (typeOf(stmt) == "ExprStmt") {
+            this.emitExpression(stmt.expr);
+            this.pop(OP_POP);
+        } else if (typeOf(stmt) == "VarDeclStmt") {
+            this.emitVarDecl(stmt);
+        } else if (typeOf(stmt) == "BlockStmt") {
+            this.emitBlockStatements(stmt);
+        } else if (typeOf(stmt) == "IfStmt") {
+            this.emitIf(stmt);
+        } else if (typeOf(stmt) == "WhileStmt") {
+            this.emitWhile(stmt, "");
+        } else if (typeOf(stmt) == "DoWhileStmt") {
+            this.emitDoWhile(stmt, "");
+        } else if (typeOf(stmt) == "ForStmt") {
+            this.emitFor(stmt, "");
+        } else if (typeOf(stmt) == "LoopStmt") {
+            this.emitLoop(stmt, "");
+        } else if (typeOf(stmt) == "SwitchStmt") {
+            this.emitSwitch(stmt, "");
+        } else if (typeOf(stmt) == "ReturnStmt") {
+            this.emitReturn(stmt);
+        } else if (typeOf(stmt) == "ThrowStmt") {
+            this.emitThrow(stmt);
+        } else if (typeOf(stmt) == "TryStmt") {
+            this.emitTry(stmt);
+        } else if (typeOf(stmt) == "BreakStmt") {
+            this.emitJumpCtrl(stmt, true);
+        } else if (typeOf(stmt) == "ContinueStmt") {
+            this.emitJumpCtrl(stmt, false);
+        } else if (typeOf(stmt) == "FnDecl") {
+            this.emitLocalFnDecl(stmt);
+        } else if (typeOf(stmt) == "LabeledStmt") {
+            this.emitLabeled(stmt);
+        }
+
+        if (this.ctx.depth != X) {
+            this.setDepth(X);
+        }
+    }
+
+    fn emitBlockStatements(block) {
+        this.pushScope();
+        this.emitStatements(block);
+        this.popScope();
+    }
+
+    fn emitStatements(block) {
+        // 1) 预声明变量
+        var i = 0;
+        while (i < len(block.stmts)) {
+            let s = block.stmts.get(i);
+            if (typeOf(s) == "VarDeclStmt") {
+                let sym = this.declareLocal(s.name, s.kind == "Const", s.kind == "Let");
+                this.push(OP_NULL);
+                this.popU16(OP_DEF_LOCAL_CELL, sym.index);
+            }
+            i = i + 1;
+        }
+
+        // 2) 提升 fn
+        i = 0;
+        while (i < len(block.stmts)) {
+            let s = block.stmts.get(i);
+            if (typeOf(s) == "FnDecl") {
+                this.emitLocalFnDecl(s);
+            }
+            i = i + 1;
+        }
+
+        // 3) 其余语句
+        i = 0;
+        while (i < len(block.stmts)) {
+            let s = block.stmts.get(i);
+            if (typeOf(s) == "FnDecl") {
+                // 已处理
+            } else {
+                this.emitStatement(s);
+            }
+            i = i + 1;
+        }
+    }
+
+    fn emitLocalFnDecl(f) {
+        this.markLine(f);
+        var sym = this.ctx.scope.findOwn(f.name);
+        if (sym == null) {
+            sym = this.declareLocal(f.name, false, false);
+            this.push(OP_NULL);
+            this.popU16(OP_DEF_LOCAL_CELL, sym.index);
+        }
+        let fnCtx = this.compileFn(f.name, f.params, f.returnType, f.body, this.ctx, false);
+        let index = this.reserveFunction();
+        this.fillFunction(index, fnCtx);
+        this.emitClosureOp(index, fnCtx);
+        this.keepU16(OP_STORE_LOCAL_CELL, sym.index);
+        this.pop(OP_POP);
+    }
+
+    fn emitVarDecl(v) {
+        let X = this.ctx.depth;
+        if (this.isAtModuleLevel()) {
+            var g = -1;
+            if (this.globals.has(v.name)) { g = this.globals.get(v.name); }
+            else {
+                let sym = this.declareGlobal(v.name, v.kind == "Const", v.kind == "Let", false);
+                g = sym.index;
+            }
+            if (v.value != null) { this.emitExpression(v.value); }
+            else { this.push(OP_NULL); }
+            this.popU32(OP_DEF_GLOBAL_CELL, g);
+        } else {
+            var sym = this.ctx.scope.findOwn(v.name);
+            if (sym == null) {
+                sym = this.declareLocal(v.name, v.kind == "Const", v.kind == "Let");
+                this.push(OP_NULL);
+                this.popU16(OP_DEF_LOCAL_CELL, sym.index);
+            }
+            if (v.value != null) { this.emitExpression(v.value); }
+            else { this.push(OP_NULL); }
+            this.keepU16(OP_STORE_LOCAL_CELL, sym.index);
+            this.pop(OP_POP);
+        }
+        this.setDepth(X);
+    }
+
+    // ---- 控制流 ----
+
+    fn emitIf(s) {
+        let X = this.ctx.depth;
+        this.emitExpression(s.cond);
+        let elseJ = this.emitJump(OP_JUMP_IF_FALSE);
+        this.d(-1);
+        this.emitBlockStatements(s.thenBlock);
+        if (s.elseBranch != null) {
+            let endJ = this.emitJump(OP_JUMP);
+            this.patch(elseJ);
+            this.setDepth(X);
+            this.emitStatement(s.elseBranch);
+            this.patch(endJ);
+            this.setDepth(X);
+        } else {
+            this.patch(elseJ);
+            this.setDepth(X);
+        }
+    }
+
+    fn emitWhile(s, label) {
+        let X = this.ctx.depth;
+        let top = this.ctx.code.len();
+        this.emitExpression(s.cond);
+        let exit = this.emitJump(OP_JUMP_IF_FALSE);
+        this.d(-1);
+        let loopCtx = LoopCtx();
+        loopCtx.continueTarget = top;
+        loopCtx.tryDepth = len(this.ctx.tries);
+        loopCtx.label = label;
+        this.ctx.loops.push(loopCtx);
+        this.emitBlockStatements(s.body);
+        let back = this.emitJump(OP_JUMP);
+        this.patchTo(back, top);
+        this.patch(exit);
+        this.setDepth(X);
+        var bi = 0;
+        while (bi < len(loopCtx.breakJumps)) {
+            this.patchTo(loopCtx.breakJumps.get(bi), this.ctx.code.len());
+            bi = bi + 1;
+        }
+        var ci = 0;
+        while (ci < len(loopCtx.continueJumps)) {
+            this.patchTo(loopCtx.continueJumps.get(ci), loopCtx.continueTarget);
+            ci = ci + 1;
+        }
+        // 移除最后一个 loop
+        var newLoops = [];
+        var li = 0;
+        while (li < len(this.ctx.loops) - 1) {
+            newLoops.push(this.ctx.loops.get(li));
+            li = li + 1;
+        }
+        this.ctx.loops = newLoops;
+    }
+
+    fn emitLoop(s, label) {
+        let X = this.ctx.depth;
+        let top = this.ctx.code.len();
+        let loopCtx = LoopCtx();
+        loopCtx.continueTarget = top;
+        loopCtx.tryDepth = len(this.ctx.tries);
+        loopCtx.label = label;
+        this.ctx.loops.push(loopCtx);
+        this.emitBlockStatements(s.body);
+        let back = this.emitJump(OP_JUMP);
+        this.patchTo(back, top);
+        this.setDepth(X);
+        var bi = 0;
+        while (bi < len(loopCtx.breakJumps)) {
+            this.patchTo(loopCtx.breakJumps.get(bi), this.ctx.code.len());
+            bi = bi + 1;
+        }
+        var ci = 0;
+        while (ci < len(loopCtx.continueJumps)) {
+            this.patchTo(loopCtx.continueJumps.get(ci), loopCtx.continueTarget);
+            ci = ci + 1;
+        }
+        var newLoops = [];
+        var li = 0;
+        while (li < len(this.ctx.loops) - 1) {
+            newLoops.push(this.ctx.loops.get(li));
+            li = li + 1;
+        }
+        this.ctx.loops = newLoops;
+    }
+
+    fn emitFor(s, label) {
+        let X = this.ctx.depth;
+        this.emitExpression(s.iterable);
+        this.keep(OP_ITER_NEW);
+        let iterTmp = this.newTemp();
+        this.popU16(OP_DEF_LOCAL, iterTmp);
+
+        let top = this.ctx.code.len();
+        this.pushU16(OP_LOAD_LOCAL, iterTmp);
+        let exit = this.emitJump(OP_ITER_NEXT);
+        this.setDepth(X + 2);
+
+        this.pushScope();
+        let sym = this.declareLocal(s.name, false, false);
+        this.popU16(OP_DEF_LOCAL_CELL, sym.index);
+        this.pop(OP_POP); // 丢弃迭代器副本
+
+        let loopCtx = LoopCtx();
+        loopCtx.continueTarget = top;
+        loopCtx.tryDepth = len(this.ctx.tries);
+        loopCtx.label = label;
+        this.ctx.loops.push(loopCtx);
+        this.emitBlockStatements(s.body);
+        this.popScope();
+
+        let back = this.emitJump(OP_JUMP);
+        this.patchTo(back, top);
+        this.patch(exit);
+        this.setDepth(X);
+        var bi = 0;
+        while (bi < len(loopCtx.breakJumps)) {
+            this.patchTo(loopCtx.breakJumps.get(bi), this.ctx.code.len());
+            bi = bi + 1;
+        }
+        var ci = 0;
+        while (ci < len(loopCtx.continueJumps)) {
+            this.patchTo(loopCtx.continueJumps.get(ci), loopCtx.continueTarget);
+            ci = ci + 1;
+        }
+        var newLoops = [];
+        var li = 0;
+        while (li < len(this.ctx.loops) - 1) {
+            newLoops.push(this.ctx.loops.get(li));
+            li = li + 1;
+        }
+        this.ctx.loops = newLoops;
+    }
+
+    fn emitDoWhile(s, label) {
+        let X = this.ctx.depth;
+        let top = this.ctx.code.len();
+        let loopCtx = LoopCtx();
+        loopCtx.continueTarget = top;
+        loopCtx.tryDepth = len(this.ctx.tries);
+        loopCtx.label = label;
+        this.ctx.loops.push(loopCtx);
+        this.emitBlockStatements(s.body);
+
+        let condStart = this.ctx.code.len();
+        loopCtx.continueTarget = condStart;
+        this.markLine(s);
+        this.emitExpression(s.cond);
+        let exit = this.emitJump(OP_JUMP_IF_FALSE);
+        this.d(-1);
+        let back = this.emitJump(OP_JUMP);
+        this.patchTo(back, top);
+        this.patch(exit);
+        this.setDepth(X);
+        var bi = 0;
+        while (bi < len(loopCtx.breakJumps)) {
+            this.patchTo(loopCtx.breakJumps.get(bi), this.ctx.code.len());
+            bi = bi + 1;
+        }
+        var ci = 0;
+        while (ci < len(loopCtx.continueJumps)) {
+            this.patchTo(loopCtx.continueJumps.get(ci), condStart);
+            ci = ci + 1;
+        }
+        var newLoops = [];
+        var li = 0;
+        while (li < len(this.ctx.loops) - 1) {
+            newLoops.push(this.ctx.loops.get(li));
+            li = li + 1;
+        }
+        this.ctx.loops = newLoops;
+    }
+
+    fn emitSwitch(s, label) {
+        let X = this.ctx.depth;
+        this.emitExpression(s.subject);
+        let subj = this.newTemp();
+        this.popU16(OP_DEF_LOCAL, subj);
+
+        let ctx2 = LoopCtx();
+        ctx2.continueTarget = -1;
+        ctx2.tryDepth = len(this.ctx.tries);
+        ctx2.label = label;
+        ctx2.isSwitch = true;
+        this.ctx.loops.push(ctx2);
+
+        var endJumps = [];
+        var ci = 0;
+        while (ci < len(s.cases)) {
+            let c = s.cases.get(ci);
+            this.pushU16(OP_LOAD_LOCAL, subj);
+            this.emitExpression(c.value);
+            this.keep(OP_EQ);
+            this.d(-1);
+            let next = this.emitJump(OP_JUMP_IF_FALSE);
+            this.d(-1);
+            this.emitBlockStatements(c.body);
+            endJumps.push(this.emitJump(OP_JUMP));
+            this.patch(next);
+            this.setDepth(X);
+            ci = ci + 1;
+        }
+
+        if (s.defaultBlock != null) {
+            this.emitBlockStatements(s.defaultBlock);
+        }
+
+        let end = this.ctx.code.len();
+        var ei = 0;
+        while (ei < len(endJumps)) {
+            this.patchTo(endJumps.get(ei), end);
+            ei = ei + 1;
+        }
+        var bi = 0;
+        while (bi < len(ctx2.breakJumps)) {
+            this.patchTo(ctx2.breakJumps.get(bi), end);
+            bi = bi + 1;
+        }
+        var newLoops = [];
+        var li = 0;
+        while (li < len(this.ctx.loops) - 1) {
+            newLoops.push(this.ctx.loops.get(li));
+            li = li + 1;
+        }
+        this.ctx.loops = newLoops;
+        this.setDepth(X);
+    }
+
+    fn emitLabeled(lab) {
+        if (typeOf(lab.body) == "WhileStmt") { this.emitWhile(lab.body, lab.label); }
+        else if (typeOf(lab.body) == "DoWhileStmt") { this.emitDoWhile(lab.body, lab.label); }
+        else if (typeOf(lab.body) == "ForStmt") { this.emitFor(lab.body, lab.label); }
+        else if (typeOf(lab.body) == "LoopStmt") { this.emitLoop(lab.body, lab.label); }
+        else if (typeOf(lab.body) == "SwitchStmt") { this.emitSwitch(lab.body, lab.label); }
+        else { this.emitStatement(lab.body); }
+    }
+
+    fn emitJumpCtrl(s, isBreak) {
+        var label = "";
+        if (typeOf(s) == "BreakStmt") { label = if (s.label != null) { s.label } else { "" }; }
+        if (typeOf(s) == "ContinueStmt") { label = if (s.label != null) { s.label } else { "" }; }
+
+        let X = this.ctx.depth;
+        var target = null;
+
+        if (label == "") {
+            if (isBreak) {
+                if (len(this.ctx.loops) > 0) { target = this.ctx.loops.get(len(this.ctx.loops) - 1); }
+            } else {
+                var li = len(this.ctx.loops) - 1;
+                while (li >= 0) {
+                    if (!this.ctx.loops.get(li).isSwitch) { target = this.ctx.loops.get(li); break; }
+                    li = li - 1;
+                }
+            }
+        } else {
+            var li2 = len(this.ctx.loops) - 1;
+            while (li2 >= 0) {
+                if (this.ctx.loops.get(li2).label == label) { target = this.ctx.loops.get(li2); break; }
+                li2 = li2 - 1;
+            }
+        }
+
+        if (target != null) {
+            this.emitStackCleanup(target.tryDepth, X);
+            let j = this.emitJump(OP_JUMP);
+            if (isBreak) { target.breakJumps.push(j); }
+            else { target.continueJumps.push(j); }
+        }
+        this.setDepth(X);
+    }
+
+    fn emitReturn(s) {
+        let X = this.ctx.depth;
+        if (s.value != null) {
+            this.emitExpression(s.value);
+            let tmp = this.newTemp();
+            this.popU16(OP_DEF_LOCAL, tmp);
+            this.emitStackCleanup(0, X);
+            this.pushU16(OP_LOAD_LOCAL, tmp);
+        } else {
+            this.emitStackCleanup(0, X);
+            this.push(OP_NULL);
+        }
+        this.pop(OP_RETURN);
+        this.setDepth(X);
+    }
+
+    fn emitThrow(s) {
+        let X = this.ctx.depth;
+        this.emitExpression(s.value);
+        this.pop(OP_THROW);
+        this.setDepth(X);
+    }
+
+    fn emitStackCleanup(downTo, X) {
+        var i = len(this.ctx.tries) - 1;
+        while (i >= downTo) {
+            let t = this.ctx.tries.get(i);
+            if (t.entryActive) {
+                this.keep(OP_TRY_POP);
+                t.entryActive = false;
+            }
+            if (t.finallyBlock != null && !t.inFinally) {
+                t.inFinally = true;
+                this.emitBlockStatements(t.finallyBlock);
+                t.inFinally = false;
+            }
+            i = i - 1;
+        }
+        this.setDepth(X);
+    }
+
+    fn emitTry(s) {
+        let X = this.ctx.depth;
+        let tp = this.emitJump(OP_TRY_PUSH);
+        let tctx = TryCtx();
+        tctx.entryActive = true;
+        tctx.finallyBlock = s.finallyBody;
+        this.ctx.tries.push(tctx);
+
+        this.emitBlockStatements(s.body);
+
+        if (tctx.entryActive) {
+            this.keep(OP_TRY_POP);
+            tctx.entryActive = false;
+        }
+        if (s.finallyBody != null) {
+            tctx.inFinally = true;
+            this.emitBlockStatements(s.finallyBody);
+            tctx.inFinally = false;
+        }
+        var endJumps = [this.emitJump(OP_JUMP)];
+
+        // 处理器入口
+        this.patch(tp);
+        this.setDepth(X + 1);
+
+        if (s.catchBody != null || s.catchName != null) {
+            this.pushScope();
+            if (s.catchName != null) {
+                let sym = this.declareLocal(s.catchName, false, false);
+                this.popU16(OP_DEF_LOCAL_CELL, sym.index);
+            } else {
+                this.pop(OP_POP);
+            }
+            if (s.catchBody != null) {
+                this.emitStatements(s.catchBody);
+            }
+            this.popScope();
+
+            if (s.finallyBody != null) {
+                tctx.inFinally = true;
+                this.emitBlockStatements(s.finallyBody);
+                tctx.inFinally = false;
+            }
+            endJumps.push(this.emitJump(OP_JUMP));
+        } else {
+            let tmp = this.newTemp();
+            this.popU16(OP_DEF_LOCAL, tmp);
+            if (s.finallyBody != null) {
+                tctx.inFinally = true;
+                this.emitBlockStatements(s.finallyBody);
+                tctx.inFinally = false;
+            }
+            this.pushU16(OP_LOAD_LOCAL, tmp);
+            this.pop(OP_THROW);
+        }
+
+        var ei = 0;
+        while (ei < len(endJumps)) {
+            this.patch(endJumps.get(ei));
+            ei = ei + 1;
+        }
+        this.setDepth(X);
+        // 移除 try 上下文
+        var newTries = [];
+        var ti = 0;
+        while (ti < len(this.ctx.tries) - 1) {
+            newTries.push(this.ctx.tries.get(ti));
+            ti = ti + 1;
+        }
+        this.ctx.tries = newTries;
+    }
+
+    // ---- 类 / 枚举 ----
+
+    fn emitClassDecl(c) {
+        let X = this.ctx.depth;
+        if (!this.types.has(c.name)) { this.setDepth(X); return; }
+        let ts = this.types.get(c.name);
+        let img = this.classes.get(ts.classIndex);
+        let savedClass = this.currentClass;
+        this.currentClass = c;
+
+        var instanceDefaults = [];
+        var staticFields = [];
+        var staticFieldNames = [];
+        var userInit = null;
+        var imgMethods = [];
+        var staticEmits = [];
+
+        // 收集成员：区分实例字段默认值 / 静态字段
+        var mi = 0;
+        while (mi < len(c.members)) {
+            let m = c.members.get(mi);
+            if (typeOf(m) == "FieldDecl") {
+                let fd = m;
+                if (fd.isStatic) {
+                    staticFieldNames.push(fd.name);
+                    if (fd.value != null) { staticFields.push(fd); }
+                } else {
+                    if (fd.value != null) { instanceDefaults.push(fd); }
+                }
+            } else if (typeOf(m) == "MethodDecl") {
+                let md = m;
+                if (md.isCtor || md.name == "init") { userInit = md; }
+            }
+            mi = mi + 1;
+        }
+
+        // 编译方法：实例方法 → imgMethods，静态方法 → staticEmits
+        mi = 0;
+        while (mi < len(c.members)) {
+            let m = c.members.get(mi);
+            if (typeOf(m) == "MethodDecl") {
+                let md = m;
+                if (md.body != null) {
+                    let isCtor = md.isCtor || md.name == "init";
+                    let isStatic = md.isStatic == true;
+                    let fnName = if (isCtor) { "init" } else { md.name };
+                    let isInstanceMethod = isStatic == false;
+                    var bodyToUse = md.body;
+                    if (isCtor && !isStatic && len(instanceDefaults) > 0) {
+                        bodyToUse = this.prependDefaults(instanceDefaults, md.body);
+                    }
+                    let fnCtx = this.compileFn(
+                        fnName,
+                        md.params, md.returnType, bodyToUse,
+                        this.ctx, isInstanceMethod
+                    );
+                    let idx = this.reserveFunction();
+                    this.fillFunction(idx, fnCtx);
+                    if (isStatic) {
+                        staticEmits.push({"name": md.name, "funcIndex": idx, "ctx": fnCtx});
+                    } else {
+                        imgMethods.push({"name": md.name, "funcIndex": idx});
+                    }
+                }
+            }
+            mi = mi + 1;
+        }
+
+        // struct 合成 init
+        if (c.isStruct) {
+            let synIdx = this.emitStructInit(c);
+            imgMethods.push({"name": "init", "funcIndex": synIdx});
+        } else if ((userInit == null || userInit.body == null) && len(instanceDefaults) > 0) {
+            // 只有字段默认值、没有用户 init → 合成 init
+            let synIdx2 = this.emitSyntheticInit(c, ts, instanceDefaults);
+            imgMethods.push({"name": "init", "funcIndex": synIdx2});
+        }
+
+        img.methods = imgMethods;
+        img.staticMethods = staticEmits;
+        img.staticFieldNames = staticFieldNames;
+
+        // 类值 → 全局
+        if (this.globals.has(c.name)) {
+            let g = this.globals.get(c.name);
+            this.pushU32(OP_LOAD_CLASS, ts.classIndex);
+            this.popU32(OP_DEF_GLOBAL_CELL, g);
+        }
+
+        // 绑定静态方法（闭包挂到类对象上），先于静态字段初值
+        var sei = 0;
+        while (sei < len(staticEmits)) {
+            let se = staticEmits.get(sei);
+            this.pushU32(OP_LOAD_CLASS, ts.classIndex);
+            this.emitClosureOp(se.get("funcIndex"), se.get("ctx"));
+            this.popU32(OP_SET_PROP, this.nameIndex(se.get("name")));
+            this.pop(OP_POP);
+            sei = sei + 1;
+        }
+
+        // 静态字段初值
+        var sfi = 0;
+        while (sfi < len(staticFields)) {
+            let fd = staticFields.get(sfi);
+            this.markLine(fd);
+            this.pushU32(OP_LOAD_CLASS, ts.classIndex);
+            this.emitExpression(fd.value);
+            this.popU32(OP_SET_PROP, this.nameIndex(fd.name));
+            this.pop(OP_POP);
+            sfi = sfi + 1;
+        }
+
+        this.currentClass = savedClass;
+        this.setDepth(X);
+    }
+
+    // 把字段默认值插到用户 init 开头（C# PrependFieldDefaults）
+    fn prependDefaults(defaults, body) {
+        let merged = parser.BlockStmt();
+        merged.start = body.start;
+        merged.end = body.end;
+        var i = 0;
+        while (i < len(defaults)) {
+            merged.stmts.push(this.makeDefaultAssign(defaults.get(i)));
+            i = i + 1;
+        }
+        i = 0;
+        while (i < len(body.stmts)) {
+            merged.stmts.push(body.stmts.get(i));
+            i = i + 1;
+        }
+        return merged;
+    }
+
+    fn makeDefaultAssign(fd) {
+        let th = parser.ThisExpr();
+        th.start = fd.start;
+        th.end = fd.end;
+        let me = parser.MemberExpr();
+        me.target = th;
+        me.memberName = fd.name;
+        me.nullSafe = false;
+        me.start = fd.start;
+        me.end = fd.end;
+        let asg = parser.AssignExpr();
+        asg.target = me;
+        asg.op = "Assign";
+        asg.value = fd.value;
+        asg.start = fd.start;
+        asg.end = fd.end;
+        let st = parser.ExprStmt();
+        st.expr = asg;
+        st.start = fd.start;
+        st.end = fd.end;
+        return st;
+    }
+
+    // 实例字段默认值 + 没有用户 init 时的合成 init（与 C# EmitSyntheticInit 对齐）
+    fn emitSyntheticInit(c, ts, defaults) {
+        let syn = FnCtx("init", 0, true, this.path, this.ctx);
+        syn.isMethod = true;
+        if (this.ctx != null) {
+            let keys = this.ctx.typeParams.keys();
+            var ki = 0;
+            while (ki < len(keys)) { syn.typeParams.set(keys.get(ki), true); ki = ki + 1; }
+        }
+        var tpi = 0;
+        while (tpi < len(c.typeParams)) { syn.typeParams.set(c.typeParams.get(tpi), true); tpi = tpi + 1; }
+
+        let saved = this.ctx;
+        this.ctx = syn;
+        this.pushScope();
+
+        let baseArity = this.findBaseInitArity(ts.baseSym);
+        if (baseArity == 0) {
+            this.push(OP_LOAD_THIS);
+            this.keepU32(OP_CALL_SUPER, this.nameIndex("init"));
+            this.keepU8(0);
+            this.pop(OP_POP);
+        }
+
+        var fi = 0;
+        while (fi < len(defaults)) {
+            let fd = defaults.get(fi);
+            this.markLine(fd);
+            this.push(OP_LOAD_THIS);
+            this.emitExpression(fd.value);
+            this.popU32(OP_SET_PROP, this.nameIndex(fd.name));
+            this.pop(OP_POP);
+            fi = fi + 1;
+        }
+        this.push(OP_NULL);
+        this.pop(OP_RETURN);
+        this.popScope();
+        this.ctx = saved;
+
+        let idx = this.reserveFunction();
+        this.fillFunction(idx, syn);
+        return idx;
+    }
+
+    fn emitStructInit(c) {
+        let syn = FnCtx("init", 0, true, this.path, this.ctx);
+        syn.isMethod = true;
+        var fields = [];
+        var mi = 0;
+        while (mi < len(c.members)) {
+            let m = c.members.get(mi);
+            if (typeOf(m) == "FieldDecl") { fields.push(m); }
+            mi = mi + 1;
+        }
+        syn.arity = len(fields);
+        syn.localCount = len(fields);
+        syn.paramNames = [];
+        var fi = 0;
+        while (fi < len(fields)) {
+            syn.paramNames.push(fields.get(fi).name);
+            fi = fi + 1;
+        }
+
+        let saved = this.ctx;
+        this.ctx = syn;
+        this.pushScope();
+
+        fi = 0;
+        while (fi < len(fields)) {
+            this.markLine(fields.get(fi));
+            this.push(OP_LOAD_THIS);
+            this.pushU16(OP_LOAD_LOCAL, fi);
+            this.popU32(OP_INIT_FIELD, this.nameIndex(fields.get(fi).name));
+            this.pop(OP_POP);
+            fi = fi + 1;
+        }
+        this.push(OP_NULL);
+        this.pop(OP_RETURN);
+        this.popScope();
+        this.ctx = saved;
+
+        let idx = this.reserveFunction();
+        this.fillFunction(idx, syn);
+        return idx;
+    }
+
+    fn emitEnumDecl(e) {
+        if (!this.types.has(e.name)) { return; }
+        let ts = this.types.get(e.name);
+        if (this.globals.has(e.name)) {
+            let g = this.globals.get(e.name);
+            this.pushU32(OP_LOAD_ENUM_TYPE, ts.enumIndex);
+            this.popU32(OP_DEF_GLOBAL_CELL, g);
+        }
+    }
+
+    // ---- 表达式发射 ----
+
+    fn emitExpression(expr) {
+        if (expr == null) { this.push(OP_NULL); return; }
+
+        if (typeOf(expr) == "LiteralExpr") {
+            this.emitLiteral(expr);
+        } else if (typeOf(expr) == "NameExpr") {
+            this.emitName(expr);
+        } else if (typeOf(expr) == "MemberExpr") {
+            this.emitMember(expr);
+        } else if (typeOf(expr) == "IndexExpr") {
+            this.emitExpression(expr.target);
+            this.emitExpression(expr.index);
+            this.pop(OP_INDEX_GET);
+        } else if (typeOf(expr) == "CallExpr") {
+            this.emitCall(expr);
+        } else if (typeOf(expr) == "BinaryExpr") {
+            this.emitBinary(expr);
+        } else if (typeOf(expr) == "UnaryExpr") {
+            this.emitUnary(expr);
+        } else if (typeOf(expr) == "AssignExpr") {
+            this.emitAssign(expr);
+        } else if (typeOf(expr) == "TernaryExpr") {
+            this.emitTernary(expr);
+        } else if (typeOf(expr) == "ThisExpr") {
+            this.push(OP_LOAD_THIS);
+        } else if (typeOf(expr) == "SuperExpr") {
+            this.push(OP_NULL);
+        } else if (typeOf(expr) == "NewExpr") {
+            this.emitNew(expr);
+        } else if (typeOf(expr) == "ListExpr") {
+            var ei = 0;
+            while (ei < len(expr.elements)) {
+                this.emitExpression(expr.elements.get(ei));
+                ei = ei + 1;
+            }
+            this.emitOp(OP_NEW_LIST);
+            this.emitU32(len(expr.elements));
+            this.d(1 - len(expr.elements));
+        } else if (typeOf(expr) == "MapExpr") {
+            var ei2 = 0;
+            while (ei2 < len(expr.entries)) {
+                let entry = expr.entries.get(ei2);
+                this.emitExpression(entry.key);
+                this.emitExpression(entry.value);
+                ei2 = ei2 + 1;
+            }
+            this.emitOp(OP_NEW_MAP);
+            this.emitU32(len(expr.entries));
+            this.d(1 - 2 * len(expr.entries));
+        } else if (typeOf(expr) == "LambdaExpr") {
+            this.emitLambda(expr);
+        } else if (typeOf(expr) == "MatchExpr") {
+            this.emitMatch(expr);
+        } else if (typeOf(expr) == "IfExpr") {
+            this.emitIfExpr(expr);
+        } else if (typeOf(expr) == "BlockValueExpr") {
+            this.emitBlockValue(expr);
+        } else if (typeOf(expr) == "CastExpr") {
+            this.emitExpression(expr.target);
+            this.keepU32(OP_CAST, this.typeDescIndex(expr.typeName));
+        } else if (typeOf(expr) == "IsExpr") {
+            this.emitExpression(expr.target);
+            this.keepU32(OP_IS_TYPE, this.typeDescIndex(expr.typeName));
+        } else {
+            this.push(OP_NULL);
+        }
+    }
+
+    fn emitLiteral(lit) {
+        if (lit.litKind == "Null") { this.push(OP_NULL); }
+        else if (lit.litKind == "Bool") {
+            if (lit.raw == "true") {
+                let idx = this.constIndex("bool", true);
+                this.pushU32(OP_CONST, idx);
+            } else {
+                let idx = this.constIndex("bool", false);
+                this.pushU32(OP_CONST, idx);
+            }
+        }
+        else if (lit.litKind == "Int") {
+            let v = parseIntLit(lit.raw);
+            let idx = this.constIndex("int", v);
+            this.pushU32(OP_CONST, idx);
+        }
+        else if (lit.litKind == "Float") {
+            let v = parseFloatLit(lit.raw);
+            let idx = this.constIndex("float", v);
+            this.pushU32(OP_CONST, idx);
+        }
+        else if (lit.litKind == "Str") {
+            this.emitInterpolated(lit.raw);
+        }
+    }
+
+    // 发射字符串字面量：普通字符串（含转义）走单常量，含 ${...} 时拆成
+    // 字面量段 + 表达式段，最后 Concat。与 C# EmitInterpolatedString 对齐：
+    // 空字面量段跳过；count==0 时压空串；count==1 不 Concat。
+    fn emitInterpolated(raw) {
+        if (!hasInterpolation(raw)) {
+            let s = unescapeSegment(raw, 1, len(raw) - 1);
+            let idx = this.constIndex("str", s);
+            this.pushU32(OP_CONST, idx);
+            return;
+        }
+        var count = 0;
+        var buf = "";
+        var i = 1;
+        let end = len(raw) - 1;
+        while (i < end) {
+            let c = raw.charAt(i);
+            if (c == "\\") {
+                let esc = unescapeAt(raw, i, end);
+                buf = buf + esc.get("text");
+                i = esc.get("next");
+            } else if (c == "$" && i + 1 < end && raw.charAt(i + 1) == "{") {
+                if (len(buf) > 0) {
+                    this.pushU32(OP_CONST, this.constIndex("str", buf));
+                    count = count + 1;
+                    buf = "";
+                }
+                let close = findInterpClose(raw, i + 2, end);
+                if (close < 0) { i = end; break; }
+                let expr = parser.parseExpressionRange(this.src, i + 2, close);
+                this.emitExpression(expr);
+                count = count + 1;
+                i = close + 1;
+            } else {
+                buf = buf + c;
+                i = i + 1;
+            }
+        }
+        if (len(buf) > 0) {
+            this.pushU32(OP_CONST, this.constIndex("str", buf));
+            count = count + 1;
+        }
+        if (count == 0) {
+            this.pushU32(OP_CONST, this.constIndex("str", ""));
+        } else if (count > 1) {
+            this.emitOp(OP_CONCAT);
+            this.emitU8(count);
+            this.d(1 - count);
+        }
+    }
+
+    fn emitName(n) {
+        let name = n.name;
+        // 1) 局部变量
+        let sym = this.lookupValue(this.ctx, name);
+        if (sym != null && sym.kind == "local") {
+            this.emitOp(OP_LOAD_LOCAL_CELL);
+            this.emitU16(sym.index);
+            this.d(1);
+            return;
+        }
+        // 2) Upvalue
+        let up = this.resolveUpvalue(this.ctx, name);
+        if (up >= 0) {
+            this.emitOp(OP_LOAD_UPVALUE);
+            this.emitU16(up);
+            this.d(1);
+            return;
+        }
+        // 3) 宏：形参实参替换 / 常量宏编译期展开
+        let mref = this.findMacroArg(name);
+        if (mref != null) {
+            this.emitOp(OP_LOAD_LOCAL_CELL);
+            this.emitU16(mref);
+            this.d(1);
+            return;
+        }
+        if (this.macros.has(name)) {
+            let md = this.macros.get(name);
+            if (md.value == null) { this.push(OP_NULL); return; }
+            if (this.macroExpanding.get(name) == true) { this.push(OP_NULL); return; }
+            this.macroExpanding.set(name, true);
+            this.emitExpression(md.value);
+            this.macroExpanding.set(name, false);
+            return;
+        }
+        // 4) 类型名
+        if (this.types.has(name)) {
+            let ts = this.types.get(name);
+            if (ts.kind == "class") { this.pushU32(OP_LOAD_CLASS, ts.classIndex); }
+            else if (ts.kind == "enum") { this.pushU32(OP_LOAD_ENUM_TYPE, ts.enumIndex); }
+            else { this.push(OP_NULL); }
+            return;
+        }
+        // 5) 全局
+        if (this.globals.has(name)) {
+            let g = this.globals.get(name);
+            this.emitOp(OP_LOAD_GLOBAL_CELL);
+            this.emitU32(g);
+            this.d(1);
+            return;
+        }
+        // 6) 预置函数
+        if (PRELUDE.has(name)) {
+            this.pushU32(OP_LOAD_NATIVE, this.nativeIdx(PRELUDE.get(name)));
+            return;
+        }
+        // 未知名称
+        this.push(OP_NULL);
+    }
+
+    fn emitMember(m) {
+        if (typeOf(m.target) == "SuperExpr") {
+            this.pushU32(OP_GET_SUPER, this.nameIndex(m.memberName));
+            return;
+        }
+        if (m.nullSafe) {
+            this.emitExpression(m.target);
+            this.push(OP_DUP);
+            this.keepU32(OP_IS_TYPE, this.typeDescOfKind(TD_NULL));
+            let end = this.emitJump(OP_JUMP_IF_TRUE);
+            this.d(-1);
+            this.keepU32(OP_GET_PROP, this.nameIndex(m.memberName));
+            this.patch(end);
+        } else {
+            this.emitExpression(m.target);
+            this.keepU32(OP_GET_PROP, this.nameIndex(m.memberName));
+        }
+    }
+
+    fn emitCall(call) {
+        let argc = len(call.args);
+
+        // prelude 直调
+        if (typeOf(call.callee) == "NameExpr") {
+            let ne = call.callee;
+
+            // 函数宏展开（优先于 prelude / 类构造）
+            if (this.macros.has(ne.name)) {
+                let mshadow = this.lookupValue(this.ctx, ne.name);
+                let mup = this.resolveUpvalue(this.ctx, ne.name);
+                if (mshadow == null && mup < 0 && this.findMacroArg(ne.name) == null) {
+                    let md = this.macros.get(ne.name);
+                    if (md.value != null) {
+                        // 常量宏不可调用
+                        this.push(OP_NULL);
+                    } else {
+                        this.emitMacroCall(call, md);
+                    }
+                    return;
+                }
+            }
+
+            // sizeof(内置类型名) → 编译期常量
+            if (ne.name == "sizeof" && argc == 1) {
+                let sym0 = this.lookupValue(this.ctx, "sizeof");
+                let up0 = this.resolveUpvalue(this.ctx, "sizeof");
+                if (sym0 == null && up0 < 0 && !this.globals.has("sizeof")) {
+                    let sz = this.tryFoldTypeSize(call.args.get(0));
+                    if (sz >= 0) {
+                        let idx = this.constIndex("int", sz);
+                        this.pushU32(OP_CONST, idx);
+                        return;
+                    }
+                }
+            }
+
+            if (PRELUDE.has(ne.name)) {
+                // 检查是否被局部/全局遮蔽
+                let sym = this.lookupValue(this.ctx, ne.name);
+                let up = this.resolveUpvalue(this.ctx, ne.name);
+                if (sym == null && up < 0 && !this.globals.has(ne.name) && !this.types.has(ne.name)) {
+                    var native = ne.name;
+                    // range/assert 变体
+                    if (ne.name == "range" && argc == 3) { native = "range3"; }
+                    if (ne.name == "assert" && argc == 2) { native = "assertMsg"; }
+                    this.pushU32(OP_LOAD_NATIVE, this.nativeIdx(native));
+                    var ai = 0;
+                    while (ai < argc) {
+                        this.emitExpression(call.args.get(ai));
+                        ai = ai + 1;
+                    }
+                    this.emitOp(OP_CALL);
+                    this.emitU8(argc);
+                    this.d(-argc);
+                    return;
+                }
+            }
+
+            // 类构造
+            if (!this.types.has(ne.name) == false) {
+                // 继续检查
+            }
+            if (this.types.has(ne.name)) {
+                let ts = this.types.get(ne.name);
+                let sym2 = this.lookupValue(this.ctx, ne.name);
+                let up2 = this.resolveUpvalue(this.ctx, ne.name);
+                if (sym2 == null && up2 < 0 && ts.kind == "class") {
+                    this.emitConstruct(ts, call.args);
+                    return;
+                }
+            }
+        }
+
+        // super.m(...)
+        if (typeOf(call.callee) == "MemberExpr") {
+            let me = call.callee;
+            if (typeOf(me.target) == "SuperExpr") {
+                this.push(OP_LOAD_THIS);
+                var ai2 = 0;
+                while (ai2 < argc) {
+                    this.emitExpression(call.args.get(ai2));
+                    ai2 = ai2 + 1;
+                }
+                this.emitOp(OP_CALL_SUPER);
+                this.emitU32(this.nameIndex(me.memberName));
+                this.emitU8(argc);
+                this.d(-argc);
+                return;
+            }
+        }
+
+        // 通用调用
+        this.emitExpression(call.callee);
+        var ai3 = 0;
+        while (ai3 < argc) {
+            this.emitExpression(call.args.get(ai3));
+            ai3 = ai3 + 1;
+        }
+        this.emitOp(OP_CALL);
+        this.emitU8(argc);
+        this.d(-argc);
+    }
+
+    fn emitConstruct(ts, args) {
+        this.pushU32(OP_NEW_INSTANCE, ts.classIndex);
+        let arity = this.findInitArity(ts);
+        if (arity >= 0) {
+            this.push(OP_DUP);
+            var ai = 0;
+            while (ai < len(args)) {
+                this.emitExpression(args.get(ai));
+                ai = ai + 1;
+            }
+            this.emitOp(OP_CALL_PROP);
+            this.emitU32(this.nameIndex("init"));
+            this.emitU8(len(args));
+            this.d(-len(args));
+            this.pop(OP_POP);
+        }
+    }
+
+    fn findInitArity(ts) {
+        if (ts.ownInitArity >= 0) { return ts.ownInitArity; }
+        if (ts.ownDefaults) { return 0; }
+        return this.findBaseInitArity(ts.baseSym);
+    }
+
+    fn findBaseInitArity(from) {
+        var cur = from;
+        while (cur != null) {
+            if (cur.ownInitArity >= 0) { return cur.ownInitArity; }
+            if (cur.ownDefaults) { return 0; }
+            cur = cur.baseSym;
+        }
+        return -1;
+    }
+
+    fn emitBinary(b) {
+        if (b.op == "AmpAmp" || b.op == "PipePipe") {
+            let isAnd = b.op == "AmpAmp";
+            this.emitExpression(b.left);
+            this.push(OP_DUP);
+            let end = this.emitJump(if (isAnd) { OP_JUMP_IF_FALSE } else { OP_JUMP_IF_TRUE });
+            this.d(-1);
+            this.pop(OP_POP);
+            this.emitExpression(b.right);
+            this.patch(end);
+        } else if (b.op == "QuestionQuestion") {
+            this.emitExpression(b.left);
+            this.push(OP_DUP);
+            this.keepU32(OP_IS_TYPE, this.typeDescOfKind(TD_NULL));
+            let endNull = this.emitJump(OP_JUMP_IF_FALSE);
+            this.d(-1);
+            this.pop(OP_POP);
+            this.emitExpression(b.right);
+            this.patch(endNull);
+        } else {
+            this.emitExpression(b.left);
+            this.emitExpression(b.right);
+            this.applyBinaryOp(b.op);
+        }
+    }
+
+    fn applyBinaryOp(op) {
+        var opcode = -1;
+        if (op == "Plus") { opcode = OP_ADD; }
+        else if (op == "PlusEq") { opcode = OP_ADD; }
+        else if (op == "Minus") { opcode = OP_SUB; }
+        else if (op == "MinusEq") { opcode = OP_SUB; }
+        else if (op == "Star") { opcode = OP_MUL; }
+        else if (op == "StarEq") { opcode = OP_MUL; }
+        else if (op == "Slash") { opcode = OP_DIV; }
+        else if (op == "SlashEq") { opcode = OP_DIV; }
+        else if (op == "Percent") { opcode = OP_MOD; }
+        else if (op == "PercentEq") { opcode = OP_MOD; }
+        else if (op == "Amp") { opcode = OP_BAND; }
+        else if (op == "AmpEq") { opcode = OP_BAND; }
+        else if (op == "Pipe") { opcode = OP_BOR; }
+        else if (op == "PipeEq") { opcode = OP_BOR; }
+        else if (op == "Caret") { opcode = OP_BXOR; }
+        else if (op == "CaretEq") { opcode = OP_BXOR; }
+        else if (op == "Shl") { opcode = OP_SHL; }
+        else if (op == "ShlEq") { opcode = OP_SHL; }
+        else if (op == "Shr") { opcode = OP_SHR; }
+        else if (op == "ShrEq") { opcode = OP_SHR; }
+        else if (op == "EqEq") { opcode = OP_EQ; }
+        else if (op == "BangEq") { opcode = OP_NE; }
+        else if (op == "Lt") { opcode = OP_LT; }
+        else if (op == "LtEq") { opcode = OP_LE; }
+        else if (op == "Gt") { opcode = OP_GT; }
+        else if (op == "GtEq") { opcode = OP_GE; }
+
+        if (opcode >= 0) {
+            this.keep(opcode);
+            this.d(-1);
+        } else {
+            this.pop(OP_POP);
+        }
+    }
+
+    fn emitUnary(u) {
+        this.emitExpression(u.operand);
+        if (u.op == "Minus") { this.keep(OP_NEG); }
+        else if (u.op == "Bang" || u.op == "Not") { this.keep(OP_NOT); }
+        else if (u.op == "Tilde") { this.keep(OP_BNOT); }
+    }
+
+    fn emitTernary(t) {
+        let X = this.ctx.depth;
+        this.emitExpression(t.cond);
+        let elseJ = this.emitJump(OP_JUMP_IF_FALSE);
+        this.d(-1);
+        this.emitExpression(t.thenExpr);
+        let endJ = this.emitJump(OP_JUMP);
+        this.patch(elseJ);
+        this.setDepth(X);
+        this.emitExpression(t.elseExpr);
+        this.patch(endJ);
+        this.setDepth(X + 1);
+    }
+
+    fn emitIfExpr(ie) {
+        let X = this.ctx.depth;
+        this.emitExpression(ie.cond);
+        let elseJ = this.emitJump(OP_JUMP_IF_FALSE);
+        this.d(-1);
+        this.emitExpression(ie.thenExpr);
+        let endJ = this.emitJump(OP_JUMP);
+        this.patch(elseJ);
+        this.setDepth(X);
+        this.emitExpression(ie.elseExpr);
+        this.patch(endJ);
+        this.setDepth(X + 1);
+    }
+
+    fn emitBlockValue(bv) {
+        return this.emitBlockValueOf(bv.block);
+    }
+
+    fn emitBlockValueOf(block) {
+        let X = this.ctx.depth;
+        let all = block.stmts;
+        this.pushScope();
+        if (len(all) > 0) {
+            let last = all.get(len(all) - 1);
+            let valueExpr = this.asValueExpr(last);
+            if (valueExpr != null) {
+                // 前面的语句：先整体预声明局部变量，再逐条发射（与 C# EmitStatements 对齐）
+                let head = parser.BlockStmt();
+                head.start = block.start;
+                head.end = block.end;
+                var i = 0;
+                while (i < len(all) - 1) {
+                    head.stmts.push(all.get(i));
+                    i = i + 1;
+                }
+                this.emitStatements(head);
+                this.emitExpression(valueExpr);
+            } else {
+                this.emitStatements(block);
+                this.push(OP_NULL);
+            }
+        } else {
+            this.push(OP_NULL);
+        }
+        this.popScope();
+        this.setDepth(X + 1);
+    }
+
+    // 宏形参名 → 隐藏局部槽索引（内层帧优先）；未命中返回 null
+    fn findMacroArg(name) {
+        var i = len(this.macroFrames) - 1;
+        while (i >= 0) {
+            let frame = this.macroFrames.get(i);
+            if (frame.has(name)) { return frame.get(name); }
+            i = i - 1;
+        }
+        return null;
+    }
+
+    fn emitMacroCall(call, md) {
+        let X = this.ctx.depth;
+        let name = md.name;
+        if (this.macroExpanding.get(name) == true) {
+            this.push(OP_NULL);
+            return;
+        }
+        this.macroExpanding.set(name, true);
+        let frame = {};
+        this.pushScope();
+        var i = 0;
+        while (i < len(md.params)) {
+            let pn = md.params.get(i).name;
+            if (pn != "") {
+                let hidden = pn + "#" + name + toStr(i);
+                let sym = this.declareLocal(hidden, false, false);
+                if (i < len(call.args)) { this.emitExpression(call.args.get(i)); }
+                else { this.push(OP_NULL); }
+                this.popU16(OP_DEF_LOCAL_CELL, sym.index);
+                frame.set(pn, sym.index);
+            }
+            i = i + 1;
+        }
+        this.macroFrames.push(frame);
+        this.emitBlockValueOf(md.body);
+        this.macroFrames.pop();
+        this.popScope();
+        this.macroExpanding.set(name, false);
+        this.setDepth(X + 1);
+    }
+
+    fn asValueExpr(s) {
+        let t = typeOf(s);
+        if (t == "ExprStmt") { return s.expr; }
+        if (t == "BlockStmt") {
+            let bv = parser.BlockValueExpr();
+            bv.block = s;
+            bv.start = s.start;
+            bv.end = s.end;
+            return bv;
+        }
+        if (t == "IfStmt" && s.elseBranch != null) {
+            let ie = parser.IfExpr();
+            ie.cond = s.cond;
+            let tv = parser.BlockValueExpr();
+            tv.block = s.thenBlock;
+            tv.start = s.thenBlock.start;
+            tv.end = s.thenBlock.end;
+            ie.thenExpr = tv;
+            var ev = this.asValueExpr(s.elseBranch);
+            if (ev == null) {
+                let ln = parser.LiteralExpr();
+                ln.litKind = "Null";
+                ln.start = s.elseBranch.start;
+                ln.end = s.elseBranch.end;
+                ev = ln;
+            }
+            ie.elseExpr = ev;
+            ie.start = s.start;
+            ie.end = s.end;
+            return ie;
+        }
+        return null;
+    }
+
+    fn emitAssign(a) {
+        if (typeOf(a.target) == "NameExpr") {
+            let n = a.target;
+            let sym = this.lookupValue(this.ctx, n.name);
+            var up = -1;
+            if (sym == null) { up = this.resolveUpvalue(this.ctx, n.name); }
+            var g = -1;
+            if (sym == null && up < 0 && this.globals.has(n.name)) {
+                g = this.globals.get(n.name);
+            }
+
+            if (a.op == "Assign") {
+                this.emitExpression(a.value);
+            } else {
+                if (sym != null && sym.kind == "local") {
+                    this.emitOp(OP_LOAD_LOCAL_CELL); this.emitU16(sym.index); this.d(1);
+                } else if (up >= 0) {
+                    this.emitOp(OP_LOAD_UPVALUE); this.emitU16(up); this.d(1);
+                } else if (g >= 0) {
+                    this.emitOp(OP_LOAD_GLOBAL_CELL); this.emitU32(g); this.d(1);
+                }
+                this.emitExpression(a.value);
+                this.applyBinaryOp(a.op);
+            }
+
+            if (sym != null && sym.kind == "local") {
+                this.keepU16(OP_STORE_LOCAL_CELL, sym.index);
+            } else if (up >= 0) {
+                this.keepU16(OP_STORE_UPVALUE, up);
+            } else if (g >= 0) {
+                this.keepU32(OP_STORE_GLOBAL_CELL, g);
+            }
+        } else if (typeOf(a.target) == "MemberExpr") {
+            let m = a.target;
+            this.emitExpression(m.target);
+            if (a.op == "Assign") {
+                this.emitExpression(a.value);
+            } else {
+                this.push(OP_DUP);
+                this.keepU32(OP_GET_PROP, this.nameIndex(m.memberName));
+                this.emitExpression(a.value);
+                this.applyBinaryOp(a.op);
+            }
+            this.popU32(OP_SET_PROP, this.nameIndex(m.memberName));
+        } else if (typeOf(a.target) == "IndexExpr") {
+            let ix = a.target;
+            this.emitExpression(ix.target);
+            this.emitExpression(ix.index);
+            this.emitExpression(a.value);
+            this.emitOp(OP_INDEX_SET);
+            this.d(-2);
+        }
+    }
+
+    fn emitNew(n) {
+        if (n.typeName != null && this.types.has(n.typeName.name)) {
+            let ts = this.types.get(n.typeName.name);
+            if (ts.kind == "class") {
+                this.emitConstruct(ts, n.args);
+                return;
+            }
+        }
+        this.push(OP_NULL);
+    }
+
+    fn emitLambda(l) {
+        let saved = this.ctx;
+        let index = this.reserveFunction();
+        let body = parser.BlockStmt();
+        if (l.isBlock) {
+            // body 已经是 BlockStmt
+            let fn2 = this.compileFn("<lambda>", l.params, null, l.body, saved, false);
+            this.fillFunction(index, fn2);
+            this.ctx = saved;
+            this.emitClosureOp(index, fn2);
+        } else {
+            // 表达式体 → 包装成 return
+            let ret = parser.ReturnStmt();
+            ret.value = l.body;
+            ret.start = l.body.start;
+            ret.end = l.body.end;
+            body.stmts.push(ret);
+            let fn2 = this.compileFn("<lambda>", l.params, null, body, saved, false);
+            this.fillFunction(index, fn2);
+            this.ctx = saved;
+            this.emitClosureOp(index, fn2);
+        }
+    }
+
+    fn emitMatch(m) {
+        let X = this.ctx.depth;
+        this.emitExpression(m.subject);                   // X+1
+        let subj = this.newTemp();
+        this.popU16(OP_DEF_LOCAL, subj);                  // X
+        let result = this.newTemp();
+
+        var endJumps = [];
+        var ai = 0;
+        while (ai < len(m.arms)) {
+            let arm = m.arms.get(ai);
+            this.markLine(arm);
+            this.pushScope();
+            var fails = [];
+            this.pushU16(OP_LOAD_LOCAL, subj);            // X+1 待测值
+            this.emitPatternValue(arm.pattern, fails);    // X
+            var guardFails = [];
+            if (arm.guard != null) {
+                this.emitExpression(arm.guard);           // X+1
+                guardFails.push(this.emitJump(OP_JUMP_IF_FALSE));
+                this.d(-1);                               // X
+            }
+            this.emitExpression(arm.body);                // X+1
+            this.popU16(OP_DEF_LOCAL, result);            // X
+            endJumps.push(this.emitJump(OP_JUMP));
+            if (len(fails) > 0) {
+                var fi = 0;
+                while (fi < len(fails)) { this.patch(fails.get(fi)); fi = fi + 1; }
+                this.setDepth(X + 1);                     // 失败落点栈上仍有待测值
+                this.pop(OP_POP);                         // X
+            }
+            var gi = 0;
+            while (gi < len(guardFails)) { this.patch(guardFails.get(gi)); gi = gi + 1; }
+            this.popScope();
+            this.setDepth(X);
+            ai = ai + 1;
+        }
+
+        // 没有任何分支匹配 → MatchFail
+        this.pushU16(OP_LOAD_LOCAL, subj);                // X+1
+        this.pop(OP_MATCH_FAIL);                          // X
+
+        var ei = 0;
+        while (ei < len(endJumps)) { this.patch(endJumps.get(ei)); ei = ei + 1; }
+        this.pushU16(OP_LOAD_LOCAL, result);              // X+1
+        this.setDepth(X + 1);
+    }
+
+    // 前置：栈顶为待测值（深度 X+1）。成功消费该值回到 X；失败跳转携带该值，由失败桩 Pop。
+    fn emitPatternValue(pattern, fails) {
+        let k = pattern.kind;
+        if (k == "_") {
+            this.pop(OP_POP);
+        } else if (k == "Bind") {
+            let sym = this.declareLocal(pattern.name, false, false);
+            this.popU16(OP_DEF_LOCAL_CELL, sym.index);
+        } else if (k == "Type") {
+            this.push(OP_DUP);
+            this.keepU32(OP_IS_TYPE, this.typeDescIndex(pattern.typeName));
+            fails.push(this.emitJumpIfFalseDrop());
+            this.pop(OP_POP);
+        } else if (k == "Int" || k == "Float" || k == "Str" || k == "Bool" || k == "Null") {
+            this.emitLiteralPattern(pattern, fails);
+        } else if (k == "Enum") {
+            this.emitEnumPattern(pattern, fails);
+        } else if (k == "List") {
+            this.emitListPattern(pattern, fails);
+        } else {
+            this.pop(OP_POP);
+        }
+    }
+
+    fn emitJumpIfFalseDrop() {
+        let j = this.emitJump(OP_JUMP_IF_FALSE);
+        this.d(-1);
+        return j;
+    }
+
+    fn emitLiteralPattern(pattern, fails) {
+        let k = pattern.kind;
+        if (k == "Null") {
+            this.push(OP_DUP);
+            this.keepU32(OP_IS_TYPE, this.typeDescOfKind(TD_NULL));
+            fails.push(this.emitJumpIfFalseDrop());
+            this.pop(OP_POP);
+        } else {
+            this.push(OP_DUP);
+            var idx = 0;
+            if (k == "Int") {
+                idx = this.constIndex("int", parseIntLit(pattern.name));
+            } else if (k == "Float") {
+                idx = this.constIndex("float", parseFloatLit(pattern.name));
+            } else if (k == "Str") {
+                idx = this.constIndex("str", parseStringLit(pattern.name));
+            } else {
+                idx = this.constIndex("bool", pattern.name == "true");
+            }
+            this.pushU32(OP_CONST, idx);
+            this.keep(OP_EQ);
+            this.d(-1);
+            fails.push(this.emitJumpIfFalseDrop());
+            this.pop(OP_POP);
+        }
+    }
+
+    // 在枚举表中解析 "枚举.成员" 或 "成员"，返回 [enumIdx, caseIdx]（失败时 enumIdx<0）
+    fn resolveEnumCase(full) {
+        var qualifier = "";
+        var caseName = full;
+        var dot = -1;
+        var si = 0;
+        while (si < len(full)) { if (full.charAt(si) == ".") { dot = si; } si = si + 1; }
+        if (dot >= 0) {
+            var q = "";
+            var pi = 0;
+            while (pi < dot) { q = q + full.charAt(pi); pi = pi + 1; }
+            var cn = "";
+            var ci = dot + 1;
+            while (ci < len(full)) { cn = cn + full.charAt(ci); ci = ci + 1; }
+            qualifier = q;
+            caseName = cn;
+        }
+        var enumIdx = -1;
+        if (qualifier != "") {
+            if (this.types.has(qualifier)) {
+                let ts = this.types.get(qualifier);
+                if (ts.kind == "enum") { enumIdx = ts.enumIndex; }
+            }
+        } else {
+            var ei = 0;
+            while (ei < len(this.enums)) {
+                var cj = 0;
+                while (cj < len(this.enums.get(ei).caseNames)) {
+                    if (enumIdx < 0 && this.enums.get(ei).caseNames.get(cj) == caseName) { enumIdx = ei; }
+                    cj = cj + 1;
+                }
+                ei = ei + 1;
+            }
+        }
+        var caseIdx = -1;
+        if (enumIdx >= 0) {
+            var cnames = this.enums.get(enumIdx).caseNames;
+            var k = 0;
+            while (k < len(cnames)) { if (cnames.get(k) == caseName) { caseIdx = k; } k = k + 1; }
+        }
+        return {"e": enumIdx, "c": caseIdx};
+    }
+
+    fn emitEnumPattern(pattern, fails) {
+        let X = this.ctx.depth - 1;
+        let r = this.resolveEnumCase(pattern.name);
+        if (r.get("e") < 0 || r.get("c") < 0) {
+            // 无法解析：该分支永不匹配（携带待测值跳向失败桩）
+            fails.push(this.emitJump(OP_JUMP));
+            this.setDepth(X);
+            return;
+        }
+        let enumIdx = r.get("e");
+        let caseIdx = r.get("c");
+        let tmp = this.newTemp();
+        this.popU16(OP_DEF_LOCAL, tmp);                   // X
+        this.pushU16(OP_LOAD_LOCAL, tmp);                 // X+1
+        this.emitOp(OP_IS_ENUM_CASE);
+        this.emitU32(enumIdx);
+        this.emitU32(caseIdx);
+        this.d(1);                                        // X+2 [v, ok]
+        fails.push(this.emitJumpIfFalseDrop());           // X+1 [v]
+        this.pop(OP_POP);                                 // X
+        var argi = 0;
+        while (argi < len(pattern.args)) {
+            this.pushU16(OP_LOAD_LOCAL, tmp);             // X+1 [v]
+            this.emitOp(OP_GET_ENUM_PAYLOAD);
+            this.emitU32(argi);                            // X+1 [payload]
+            this.emitPatternValue(pattern.args.get(argi), fails);
+            argi = argi + 1;
+        }
+    }
+
+    fn emitListPattern(pattern, fails) {
+        let X = this.ctx.depth - 1;
+        let tmp = this.newTemp();
+        this.popU16(OP_DEF_LOCAL, tmp);                       // X
+        this.pushU16(OP_LOAD_LOCAL, tmp);                     // X+1 [v]
+        this.push(OP_DUP);                                    // X+2 [v,v]
+        this.keepU32(OP_IS_TYPE, this.typeDescOfKind(TD_LIST));
+        fails.push(this.emitJumpIfFalseDrop());               // X+1 [v]
+        this.pushU32(OP_LOAD_NATIVE, this.nativeIdx("len"));  // X+2 [v,native]
+        this.push(OP_DUP);                                    // X+3 [v,native,v]
+        this.emitOp(OP_CALL);
+        this.emitU8(1);
+        this.d(-1);                                           // X+2 [v,len]
+        this.pushU32(OP_CONST, this.constIndex("int", len(pattern.args)));
+        this.keep(OP_EQ);
+        this.d(-1);                                           // X+2 [v,ok]
+        fails.push(this.emitJumpIfFalseDrop());               // X+1 [v]
+        this.pop(OP_POP);                                     // X
+        var i = 0;
+        while (i < len(pattern.args)) {
+            this.pushU16(OP_LOAD_LOCAL, tmp);                 // X+1 [list]
+            this.pushU32(OP_CONST, this.constIndex("int", i));
+            this.emitOp(OP_INDEX_GET);
+            this.d(-1);                                       // X+1 [elem]
+            this.emitPatternValue(pattern.args.get(i), fails);
+            i = i + 1;
+        }
+    }
+}
+
+// ================================================================
+//  辅助函数
+// ================================================================
+
+fn parseIntLit(raw) {
+    // 去掉下划线
+    var s = "";
+    var i = 0;
+    while (i < len(raw)) {
+        if (raw.charAt(i) != "_") { s = s + raw.charAt(i); }
+        i = i + 1;
+    }
+    // 检查进制
+    if (len(s) >= 2 && s.charAt(0) == "0" && (s.charAt(1) == "x" || s.charAt(1) == "X")) {
+        // 十六进制
+        var result = 0;
+        i = 2;
+        while (i < len(s)) {
+            let c = ord(s.charAt(i));
+            var d = 0;
+            if (c >= 48 && c <= 57) { d = c - 48; }
+            else if (c >= 97 && c <= 102) { d = c - 87; }
+            else if (c >= 65 && c <= 70) { d = c - 55; }
+            result = result * 16 + d;
+            i = i + 1;
+        }
+        return result;
+    }
+    if (len(s) >= 2 && s.charAt(0) == "0" && (s.charAt(1) == "b" || s.charAt(1) == "B")) {
+        var result2 = 0;
+        i = 2;
+        while (i < len(s)) {
+            if (s.charAt(i) == "1") { result2 = result2 * 2 + 1; }
+            else { result2 = result2 * 2; }
+            i = i + 1;
+        }
+        return result2;
+    }
+    return toInt(s);
+}
+
+fn parseFloatLit(raw) {
+    var s = "";
+    var i = 0;
+    while (i < len(raw)) {
+        if (raw.charAt(i) != "_") { s = s + raw.charAt(i); }
+        i = i + 1;
+    }
+    return toFloat(s);
+}
+
+fn parseStringLit(raw) {
+    if (len(raw) < 2) { return ""; }
+    return unescapeSegment(raw, 1, len(raw) - 1);
+}
+
+// 字面量段里是否有未转义的 ${ —— 即是否为插值字符串
+fn hasInterpolation(raw) {
+    var i = 1;
+    let end = len(raw) - 1;
+    while (i < end) {
+        let c = raw.charAt(i);
+        if (c == "\\") { i = i + 2; continue; }
+        if (c == "$" && i + 1 < end && raw.charAt(i + 1) == "{") { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// 处理单个转义序列，返回 {text, next}
+fn unescapeAt(s, i, end) {
+    let m = Map();
+    if (i + 1 >= end) { m["text"] = ""; m["next"] = end; return m; }
+    let nc = s.charAt(i + 1);
+    var text = "";
+    var next = i + 2;
+    if (nc == "n") { text = "\n"; }
+    else if (nc == "t") { text = "\t"; }
+    else if (nc == "r") { text = "\r"; }
+    else if (nc == "\\") { text = "\\"; }
+    else if (nc == "\"") { text = "\""; }
+    else if (nc == "$") { text = "$"; }
+    else if (nc == "0") { text = "\0"; }
+    else if (nc == "u") {
+        if (i + 2 < end && s.charAt(i + 2) == "{") {
+            var j = i + 3;
+            var v = 0;
+            while (j < end && s.charAt(j) != "}") {
+                let cp = ord(s.charAt(j));
+                var dv = 0;
+                if (cp >= 48 && cp <= 57) { dv = cp - 48; }
+                else if (cp >= 97 && cp <= 102) { dv = cp - 87; }
+                else if (cp >= 65 && cp <= 70) { dv = cp - 55; }
+                v = v * 16 + dv;
+                j = j + 1;
+            }
+            if (j < end) { j = j + 1; }
+            text = chr(v);
+            next = j;
+        } else {
+            text = "u";
+        }
+    }
+    else { text = nc; }
+    m["text"] = text;
+    m["next"] = next;
+    return m;
+}
+
+// 反斜杠转义 + 字面量拼接（from..to 不含引号）
+fn unescapeSegment(s, from, to) {
+    var buf = "";
+    var i = from;
+    while (i < to) {
+        let c = s.charAt(i);
+        if (c == "\\") {
+            let esc = unescapeAt(s, i, to);
+            buf = buf + esc.get("text");
+            i = esc.get("next");
+        } else {
+            buf = buf + c;
+            i = i + 1;
+        }
+    }
+    return buf;
+}
+
+// 从 from 开始找与 ${ 配对的 '}'；-1 表示没有
+fn findInterpClose(s, from, limit) {
+    var depth = 0;
+    var i = from;
+    while (i < limit) {
+        let c = s.charAt(i);
+        if (c == "\"") {
+            let e = scanStringLit(s, i + 1, limit);
+            if (e < 0) { return -1; }
+            i = e;
+            continue;
+        }
+        if (c == "{") { depth = depth + 1; i = i + 1; continue; }
+        if (c == "}") {
+            if (depth == 0) { return i; }
+            depth = depth - 1;
+            i = i + 1;
+            continue;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+// 跳过嵌套字符串，返回闭引号之后的索引
+fn scanStringLit(s, from, limit) {
+    var i = from;
+    while (i < limit) {
+        let c = s.charAt(i);
+        if (c == "\\") { i = i + 2; continue; }
+        if (c == "\"") { return i + 1; }
+        if (c == "$" && i + 1 < limit && s.charAt(i + 1) == "{") {
+            let e = findInterpClose(s, i + 2, limit);
+            if (e < 0) { return -1; }
+            i = e + 1;
+            continue;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn offToLine(src, off) {
+    var line = 1;
+    var i = 0;
+    while (i < off && i < len(src)) {
+        let c = ord(src.charAt(i));
+        if (c == 10) { line = line + 1; }
+        else if (c == 13) {
+            line = line + 1;
+            if (i + 1 < len(src) && ord(src.charAt(i + 1)) == 10) { i = i + 1; }
+        }
+        i = i + 1;
+    }
+    return line;
+}
+
+// ================================================================
+//  IKDB 序列化
+// ================================================================
+
+// 序列化一个模块镜像（ProgramImage.Modules 中的一项）。
+// 调用方负责在此之前把 em.imports 里的源码路径规范化为模块名。
+fn writeModule(buf, em) {
+    writeStr(buf, em.name);
+    writeStr(buf, em.path);
+    writeStrs(buf, em.imports);
+
+    // Constants
+    buf.i32(len(em.constants));
+    var ci = 0;
+    while (ci < len(em.constants)) {
+        writeValue(buf, em.constants.get(ci));
+        ci = ci + 1;
+    }
+
+    // Functions
+    buf.i32(len(em.functions));
+    var fi = 0;
+    while (fi < len(em.functions)) {
+        let f = em.functions.get(fi);
+        writeFunction(buf, f);
+        fi = fi + 1;
+    }
+
+    // Classes
+    buf.i32(len(em.classes));
+    var cli = 0;
+    while (cli < len(em.classes)) {
+        let c = em.classes.get(cli);
+        writeClass(buf, c);
+        cli = cli + 1;
+    }
+
+    // Enums
+    buf.i32(len(em.enums));
+    var ei = 0;
+    while (ei < len(em.enums)) {
+        let e = em.enums.get(ei);
+        writeEnum(buf, e);
+        ei = ei + 1;
+    }
+
+    // TypeDescs
+    buf.i32(len(em.typeDescs));
+    var ti = 0;
+    while (ti < len(em.typeDescs)) {
+        writeTypeDesc(buf, em.typeDescs.get(ti));
+        ti = ti + 1;
+    }
+
+    // Globals
+    buf.i32(len(em.globalNames));
+    writeStrs(buf, em.globalNames);
+    writeStrs(buf, em.exports);
+
+    // CellGlobalIndices (空)
+    buf.i32(0);
+
+    // InitFunction（每个模块的 <init> 恒为函数 0）
+    buf.i32(0);
+}
+
+// 序列化整个程序镜像。interfaceList / nativeNames 是跨模块共享的程序级状态。
+fn serializeProgram(entryPath, entryName, interfaceList, nativeNames, modules) {
+    let buf = Buf();
+
+    // Magic: IKDB
+    buf.u8(73); // I
+    buf.u8(75); // K
+    buf.u8(68); // D
+    buf.u8(66); // B
+
+    // Version
+    buf.i32(2);
+
+    // EntryPath / EntryName
+    writeStr(buf, entryPath);
+    writeStr(buf, entryName);
+
+    // Interfaces（程序级）
+    buf.i32(len(interfaceList));
+    var ii = 0;
+    while (ii < len(interfaceList)) {
+        let iface = interfaceList.get(ii);
+        buf.i32(iface.id);
+        writeStr(buf, iface.name);
+        writeStrs(buf, iface.methodNames);
+        ii = ii + 1;
+    }
+
+    // NativeNames（程序级）
+    writeStrs(buf, nativeNames);
+
+    // Modules
+    buf.i32(len(modules));
+    var mi = 0;
+    while (mi < len(modules)) {
+        writeModule(buf, modules.get(mi));
+        mi = mi + 1;
+    }
+
+    return buf.getBytes();
+}
+
+// 单模块便捷入口：把单个 emitter 包成程序镜像。
+fn serializeImage(em) {
+    return serializeProgram(em.entryPath, em.name, em.interfaceList, em.nativeNames, [em]);
+}
+
+fn writeStr(buf, s) {
+    let bytes = encodeUtf8(s);
+    buf.i32(len(bytes));
+    var i = 0;
+    while (i < len(bytes)) {
+        buf.u8(bytes.get(i));
+        i = i + 1;
+    }
+}
+
+fn writeStrs(buf, arr) {
+    buf.i32(len(arr));
+    var i = 0;
+    while (i < len(arr)) {
+        writeStr(buf, arr.get(i));
+        i = i + 1;
+    }
+}
+
+fn writeValue(buf, v) {
+    let kind = v.get("kind");
+    if (kind == "null") { buf.u8(VK_NULL); }
+    else if (kind == "bool") {
+        buf.u8(VK_BOOL);
+        if (v.get("value")) { buf.i64(1); } else { buf.i64(0); }
+    }
+    else if (kind == "int") {
+        buf.u8(VK_INT);
+        buf.i64(v.get("value"));
+    }
+    else if (kind == "float") {
+        buf.u8(VK_FLOAT);
+        buf.f64(v.get("value"));
+    }
+    else if (kind == "str") {
+        buf.u8(VK_REF);
+        writeStr(buf, v.get("value"));
+    }
+}
+
+fn writeFunction(buf, f) {
+    writeStr(buf, f.name);
+    buf.i32(f.arity);
+    // Code as bytes
+    buf.i32(len(f.code));
+    var i = 0;
+    while (i < len(f.code)) {
+        buf.u8(f.code.get(i));
+        i = i + 1;
+    }
+    // Constants
+    buf.i32(len(f.constants));
+    var ci = 0;
+    while (ci < len(f.constants)) {
+        writeValue(buf, f.constants.get(ci));
+        ci = ci + 1;
+    }
+    buf.i32(f.localCount);
+    buf.i32(f.maxStack);
+    writeInts(buf, f.lineIps);
+    writeInts(buf, f.lineNums);
+    // Upvalues
+    buf.i32(len(f.upvalues));
+    var ui = 0;
+    while (ui < len(f.upvalues)) {
+        let u = f.upvalues.get(ui);
+        buf.u8(if (u.isLocal) { 1 } else { 0 });
+        buf.u8(if (u.isGlobal) { 1 } else { 0 });
+        buf.i32(u.index);
+        ui = ui + 1;
+    }
+    writeStr(buf, f.modulePath);
+    buf.u8(if (f.isMethod) { 1 } else { 0 });
+    writeStrs(buf, f.paramNames);
+}
+
+fn writeInts(buf, arr) {
+    buf.i32(len(arr));
+    var i = 0;
+    while (i < len(arr)) {
+        buf.i32(arr.get(i));
+        i = i + 1;
+    }
+}
+
+fn writeClass(buf, c) {
+    writeStr(buf, c.name);
+    buf.i32(c.baseIndex);
+    writeInts(buf, c.interfaceIds);
+    writeStrs(buf, c.fieldNames);
+    buf.i32(c.fieldCount);
+    buf.u8(if (c.isAbstract) { 1 } else { 0 });
+    buf.u8(if (c.isStruct) { 1 } else { 0 });
+    // Methods
+    buf.i32(len(c.methods));
+    var mi = 0;
+    while (mi < len(c.methods)) {
+        let m = c.methods.get(mi);
+        writeStr(buf, m.get("name"));
+        buf.i32(m.get("funcIndex"));
+        mi = mi + 1;
+    }
+    // Static methods
+    buf.i32(len(c.staticMethods));
+    var si = 0;
+    while (si < len(c.staticMethods)) {
+        let m = c.staticMethods.get(si);
+        writeStr(buf, m.get("name"));
+        buf.i32(m.get("funcIndex"));
+        si = si + 1;
+    }
+    writeStrs(buf, c.staticFieldNames);
+    writeStrs(buf, c.typeParams);
+}
+
+fn writeEnum(buf, e) {
+    writeStr(buf, e.name);
+    writeStrs(buf, e.caseNames);
+    writeInts(buf, e.caseArities);
+    writeStrs(buf, e.typeParams);
+}
+
+fn writeTypeDesc(buf, td) {
+    buf.u8(td.kind);
+    buf.i32(td.classIndex);
+    buf.i32(td.interfaceId);
+    buf.i32(td.enumIndex);
+    buf.i32(len(td.args));
+    var i = 0;
+    while (i < len(td.args)) {
+        writeTypeDesc(buf, td.args.get(i));
+        i = i + 1;
+    }
+}
+
+// ================================================================
+//  deflate stored block 压缩（不压缩，只打包）
+// ================================================================
+
+fn deflateStored(data) {
+    let buf = Buf();
+    // BFINAL=1, BTYPE=00 (stored)
+    buf.u8(1);  // 位：BFINAL=1, BTYPE=00 → 字节 = 0x01
+    let n = len(data);
+    // LEN (u16 little-endian)
+    buf.u8(n % 256);
+    buf.u8((n / 256) % 256);
+    // NLEN (one's complement)
+    let nlen = 65535 - (n % 65536);
+    buf.u8(nlen % 256);
+    buf.u8((nlen / 256) % 256);
+    // 原始数据
+    var i = 0;
+    while (i < n) {
+        buf.u8(data.get(i));
+        i = i + 1;
+    }
+    return buf.getBytes();
+}
+
+// ================================================================
+//  入口
+// ================================================================
+
+pub fn compile(src, path) {
+    let r = parser.parse(src);
+    if (len(r.get("diags")) > 0) {
+        return {"ok": false, "diags": r.get("diags"), "bytes": null};
+    }
+    let unit = r.get("unit");
+    let full = io.absolute(path);
+    let em = Emitter(full, full, unit);
+    em.entryPath = path;
+    em.declare();
+    em.emitModule(src);
+    let bytes = serializeImage(em);
+    return {"ok": true, "diags": [], "bytes": bytes};
+}
+
+pub fn compileToFile(src, path, outPath) {
+    let result = compileProgram(path);
+    if (!result.get("ok")) { return result; }
+    // 写出 IKDB 文件
+    io.writeBytes(outPath, result.get("bytes"));
+    return result;
+}
+
+// ---- 多模块程序 ----
+
+fn startsWithStd(p) {
+    return len(p) >= 4 && p.charAt(0) == "s" && p.charAt(1) == "t" &&
+           p.charAt(2) == "d" && p.charAt(3) == ".";
+}
+
+fn isRootedPath(p) {
+    if (len(p) == 0) { return false; }
+    let c0 = p.charAt(0);
+    if (c0 == "\\" || c0 == "/") { return true; }
+    if (len(p) >= 2 && p.charAt(1) == ":") { return true; }
+    return false;
+}
+
+// 与 C# Compilation.ResolveImport 对齐：std.x 原样；相对路径按导入方目录解析；无扩展名补 .ikd
+fn resolveImport(fromModule, importPath) {
+    if (startsWithStd(importPath)) { return importPath; }
+    var combined = importPath;
+    if (!isRootedPath(importPath)) {
+        let dir = io.parentDir(io.absolute(fromModule));
+        combined = io.joinPath(dir, importPath);
+    }
+    if (io.extension(combined) == "") { combined = combined + ".ikd"; }
+    return io.absolute(combined);
+}
+
+class ModRec {
+    var path: Str;
+    var src: Str;
+    var unit: Any;
+    var map: Map;
+    init(path, src, unit, map) {
+        this.path = path; this.src = src; this.unit = unit; this.map = map;
+    }
+}
+
+// 深度优先收集模块（后序：依赖先入）
+class ModLoader {
+    var visited: Map;
+    var order: List;
+    var failed: List;
+    init() {
+        this.visited = Map();
+        this.order = [];
+        this.failed = [];
+    }
+    fn visit(fullPath) {
+        if (this.visited.has(fullPath)) { return; }
+        this.visited.set(fullPath, true);
+        if (!io.isFile(fullPath)) {
+            this.failed.push("无法读取模块 '" + fullPath + "'");
+            return;
+        }
+        let src = io.readText(fullPath);
+        let r = parser.parse(src);
+        if (len(r.get("diags")) > 0) {
+            for d in r.get("diags") {
+                this.failed.push(d.code + " " + toStr(d.line) + ":" + toStr(d.col) + " " + d.message);
+            }
+            return;
+        }
+        let unit = r.get("unit");
+        let map = Map();
+        for stmt in unit.stmts {
+            if (typeOf(stmt) == "ImportStmt") {
+                let target = resolveImport(fullPath, stmt.path);
+                map.set(stmt.path, target);
+                if (!startsWithStd(target)) { this.visit(target); }
+            }
+        }
+        this.order.push(ModRec(fullPath, src, unit, map));
+    }
+}
+
+pub fn compileProgram(path) {
+    let loader = ModLoader();
+    let full = io.absolute(path);
+    loader.visit(full);
+    if (len(loader.failed) > 0) {
+        return {"ok": false, "diags": loader.failed, "bytes": null};
+    }
+    let st = Map();
+    st["interfaces"] = Map();
+    st["interfaceList"] = [];
+    st["nativeNames"] = [];
+    st["nativeIndex"] = Map();
+    let modules = [];
+    var i = 0;
+    while (i < len(loader.order)) {
+        let rec = loader.order.get(i);
+        let em = Emitter(rec.path, rec.path, rec.unit);
+        em.entryPath = rec.path;
+        em.bindState(st);
+        em.declare();
+        em.emitModule(rec.src);
+        var ii = 0;
+        while (ii < len(em.imports)) {
+            let raw2 = em.imports.get(ii);
+            if (rec.map.has(raw2)) { em.imports.set(ii, rec.map.get(raw2)); }
+            ii = ii + 1;
+        }
+        modules.push(em);
+        i = i + 1;
+    }
+    let bytes = serializeProgram(path, full, st.get("interfaceList"), st.get("nativeNames"), modules);
+    return {"ok": true, "diags": [], "bytes": bytes};
+}
+
+pub fn compileToExe(src, path, exePath, hostExePath) {
+    let result = compileProgram(path);
+    if (!result.get("ok")) { return result; }
+    let raw = result.get("bytes");
+    let packed = deflateStored(raw);
+    let rawLen = len(raw);
+    let packedLen = len(packed);
+
+    // 读宿主 exe
+    let hostBytes = io.readBytes(hostExePath);
+
+    // 拼接：[host][packed][u32 packedLen][u32 rawLen][IKDX]
+    var out = [];
+    var i = 0;
+    while (i < len(hostBytes)) { out.push(hostBytes.get(i)); i = i + 1; }
+    i = 0;
+    while (i < packedLen) { out.push(packed.get(i)); i = i + 1; }
+    // packedLen (u32 LE)
+    out.push(packedLen % 256);
+    out.push((packedLen / 256) % 256);
+    out.push((packedLen / 65536) % 256);
+    out.push((packedLen / 16777216) % 256);
+    // rawLen (u32 LE)
+    out.push(rawLen % 256);
+    out.push((rawLen / 256) % 256);
+    out.push((rawLen / 65536) % 256);
+    out.push((rawLen / 16777216) % 256);
+    // IKDX trailer
+    out.push(73); out.push(75); out.push(68); out.push(88);
+
+    io.writeBytes(exePath, out);
+    return result;
+}

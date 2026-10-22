@@ -1,0 +1,1951 @@
+// selfhost/parser.ikd — ikd 版递归下降解析器。
+// 与 C# 的 Ikd.Compiler.Syntax.Parser 对齐：诊断按 (错误码, 起点, 长度) 去重；
+// AST 用与 C# 一致的节点类型（为后续 emitter 准备）。
+
+import "./lexer.ikd" as lex;
+
+// ---- 诊断 ----
+pub struct Diag {
+    code: Str;
+    message: Str;
+    start: Int;
+    line: Int;
+    col: Int;
+    len: Int;
+}
+
+// ---- AST 节点 ----
+pub class Node {
+    var tag = "";
+    var start = 0;
+    var end = 0;
+}
+
+pub class Expr : Node {}
+pub class Stmt : Node {}
+
+pub class LiteralExpr : Expr { var litKind = ""; var raw = ""; }
+pub class NameExpr : Expr { var name = ""; }
+pub class MemberExpr : Expr { var target = null; var memberName = ""; var nullSafe = false; }
+pub class IndexExpr : Expr { var target = null; var index = null; }
+pub class CallExpr : Expr { var callee = null; var args = []; }
+pub class BinaryExpr : Expr { var op = ""; var left = null; var right = null; }
+pub class UnaryExpr : Expr { var op = ""; var operand = null; }
+pub class AssignExpr : Expr { var target = null; var op = ""; var value = null; }
+pub class TernaryExpr : Expr { var cond = null; var thenExpr = null; var elseExpr = null; }
+pub class ThisExpr : Expr {}
+pub class SuperExpr : Expr {}
+pub class NewExpr : Expr { var typeName = null; var args = []; }
+pub class ListExpr : Expr { var elements = []; }
+pub class MapEntry : Node { var key = null; var value = null; }
+pub class MapExpr : Expr { var entries = []; }
+pub class LambdaExpr : Expr { var params = []; var body = null; var isBlock = false; }
+pub class MatchArmNode : Node { var pattern = null; var guard = null; var body = null; }
+pub class MatchExpr : Expr { var subject = null; var arms = []; }
+pub class IfExpr : Expr { var cond = null; var thenExpr = null; var elseExpr = null; }
+pub class BlockValueExpr : Expr { var block = null; }
+pub class CastExpr : Expr { var target = null; var typeName = null; }
+pub class IsExpr : Expr { var target = null; var typeName = null; }
+
+pub class ExprStmt : Stmt { var expr = null; }
+pub class BlockStmt : Stmt { var stmts = []; }
+pub class VarDeclStmt : Stmt { var kind = ""; var name = ""; var typeName = null; var value = null; }
+pub class IfStmt : Stmt { var cond = null; var thenBlock = null; var elseBranch = null; }
+pub class WhileStmt : Stmt { var cond = null; var body = null; }
+pub class DoWhileStmt : Stmt { var cond = null; var body = null; }
+pub class ForStmt : Stmt { var name = ""; var iterable = null; var body = null; }
+pub class LoopStmt : Stmt { var body = null; }
+pub class SwitchCase : Node { var value = null; var body = null; }
+pub class SwitchStmt : Stmt { var subject = null; var cases = []; var defaultBlock = null; }
+pub class LabeledStmt : Stmt { var label = ""; var body = null; }
+pub class BreakStmt : Stmt { var label = null; }
+pub class ContinueStmt : Stmt { var label = null; }
+pub class ReturnStmt : Stmt { var value = null; }
+pub class ThrowStmt : Stmt { var value = null; }
+pub class TryStmt : Stmt { var body = null; var catchName = null; var catchBody = null; var finallyBody = null; }
+pub class ImportStmt : Stmt { var path = ""; var alias = null; }
+pub class MacroDecl : Stmt { var name = ""; var params = []; var value = null; var body = null; }
+pub class ParamNode : Node { var name = ""; var typeName = null; }
+pub class FnDecl : Stmt { var name = ""; var params = []; var returnType = null; var body = null; var isPub = false; }
+pub class FieldDecl : Stmt { var kind = ""; var name = ""; var typeName = null; var value = null; var isStatic = false; }
+pub class MethodDecl : Stmt { var name = ""; var params = []; var returnType = null; var body = null; var isCtor = false; var isStatic = false; var isVirtual = false; var isAbstract = false; var isOverride = false; }
+pub class EnumCaseNode : Node { var name = ""; var payload = []; }
+pub class EnumDecl : Stmt { var name = ""; var cases = []; var isPub = false; }
+pub class ClassDecl : Stmt { var name = ""; var baseType = null; var ifaces = []; var members = []; var isStruct = false; var isPub = false; var isAbstract = false; var typeParams = []; }
+pub class InterfaceDecl : Stmt { var name = ""; var members = []; }
+pub class TypeNode : Node { var name = ""; var args = []; }
+pub class PatternNode : Node { var kind = ""; var name = ""; var args = []; var typeName = null; }
+
+// ---- 工具 ----
+
+fn isAssignKind(k) {
+    return k == "Assign" || k == "PlusEq" || k == "MinusEq" || k == "StarEq" ||
+           k == "SlashEq" || k == "PercentEq" || k == "AmpEq" || k == "PipeEq" ||
+           k == "CaretEq" || k == "ShlEq" || k == "ShrEq";
+}
+
+fn startsExpression(k) {
+    return k == "Identifier" || k == "IntLiteral" || k == "FloatLiteral" ||
+           k == "StringLiteral" || k == "True" || k == "False" || k == "Null" ||
+           k == "This" || k == "Super" || k == "New" || k == "LParen" ||
+           k == "LBracket" || k == "LBrace" || k == "Bang" || k == "Not" ||
+           k == "Minus" || k == "Fn" || k == "Match" || k == "Pipe" ||
+           k == "PipePipe" || k == "If";
+}
+
+fn dropFirst(s) {
+    var r = "";
+    var i = 1;
+    while (i < len(s)) {
+        r = r + s.charAt(i);
+        i = i + 1;
+    }
+    return r;
+}
+
+// ---- 解析器 ----
+
+class P {
+    var src: Str;
+    var tokens: List;
+    var index = 0;
+    var errors: List;
+    var lineStarts: List;
+
+    init(src, tokens) {
+        this.src = src;
+        this.tokens = tokens;
+        this.errors = [];
+        this.lineStarts = buildLineStarts(src);
+    }
+
+    // ---- 基础 ----
+    fn cur() { return this.tokens.get(this.index); }
+    fn curKind() { return this.cur().kind; }
+    fn peekKind() {
+        if (this.index + 1 >= len(this.tokens)) { return this.tokens.get(len(this.tokens) - 1).kind; }
+        return this.tokens.get(this.index + 1).kind;
+    }
+    fn atEnd() { return this.curKind() == "EndOfFile"; }
+    fn advance() {
+        let t = this.cur();
+        if (!this.atEnd()) { this.index = this.index + 1; }
+        return t;
+    }
+    fn check(k) { return this.curKind() == k; }
+    fn matchToken(k) {
+        if (!this.check(k)) { return false; }
+        this.advance();
+        return true;
+    }
+    fn tokEnd(t) { return t.start + len(t.raw); }
+
+    fn report(code, message, start, len2) {
+        for d in this.errors {
+            if (d.code == code && d.start == start && d.len == len2) { return; }
+        }
+        let line = this.getLine(start);
+        let col = start - this.lineStarts.get(line - 1) + 1;
+        this.errors.push(Diag(code, message, start, line, col, len2));
+    }
+
+    fn expect(k, message) {
+        if (this.check(k)) { return this.advance(); }
+        this.report("E2005", message + "，但读到 " + this.curKind(), this.cur().start, len(this.cur().raw));
+        return this.cur();
+    }
+
+    fn expectTypeClose(message) {
+        if (this.curKind() == "Shr") {
+            let t = this.cur();
+            this.tokens.set(this.index, lex.Token("Gt", dropFirst(t.raw), t.start + 1));
+            return lex.Token("Gt", ">", t.start);
+        }
+        if (this.check("Gt")) { return this.advance(); }
+        this.report("E2005", message + "，但读到 " + this.curKind(), this.cur().start, len(this.cur().raw));
+        return this.cur();
+    }
+
+    fn expectIdent(what) {
+        if (this.check("Identifier")) { return this.advance().raw; }
+        this.report("E2004", what + "应为标识符，但读到 " + this.curKind(), this.cur().start, len(this.cur().raw));
+        return "";
+    }
+
+    fn continues() {
+        if (this.index == 0 || this.index - 1 >= len(this.tokens)) { return false; }
+        let prev = this.tokens.get(this.index - 1);
+        if (len(prev.raw) == 0) { return false; }
+        let cur = this.cur();
+        return this.getLine(prev.start + len(prev.raw) - 1) == this.getLine(cur.start);
+    }
+
+    fn getLine(off) {
+        var lo = 0;
+        var hi = len(this.lineStarts) - 1;
+        while (lo < hi) {
+            let mid = (lo + hi + 1) / 2;
+            if (this.lineStarts.get(mid) <= off) { lo = mid; } else { hi = mid - 1; }
+        }
+        return lo + 1;
+    }
+
+    // ---- 编译单元 / 块 ----
+    fn parseUnit() {
+        let unit = BlockStmt();
+        while (!this.atEnd()) {
+            let before = this.index;
+            let s = this.parseStatement();
+            if (s != null) { unit.stmts.push(s); }
+            this.matchToken("Semicolon");
+            if (this.index == before) { this.advance(); }
+        }
+        return unit;
+    }
+
+    fn parseBlock(context) {
+        let block = BlockStmt();
+        if (!this.check("LBrace")) {
+            this.report("E2006", context + "后需要 '{'，但读到 " + this.curKind(), this.cur().start, len(this.cur().raw));
+            return block;
+        }
+        let open = this.advance();
+        block.start = open.start;
+        while (!this.atEnd() && !this.check("RBrace")) {
+            let before = this.index;
+            let s = this.parseStatement();
+            if (s != null) { block.stmts.push(s); }
+            this.matchToken("Semicolon");
+            if (this.index == before) { this.advance(); }
+        }
+        if (this.check("RBrace")) {
+            let close = this.advance();
+            block.end = this.tokEnd(close);
+        } else {
+            this.report("E2005", "代码块没有闭合的 '}'", this.cur().start, len(this.cur().raw));
+            block.end = this.tokEnd(this.cur());
+        }
+        return block;
+    }
+
+    // ---- 语句 ----
+    fn parseStatement() {
+        if (this.curKind() == "Identifier" && this.peekKind() == "Colon") {
+            let labelTok = this.advance();
+            this.advance();
+            let inner = this.parseStatement();
+            if (inner == null) {
+                this.report("E2007", "标签 '" + labelTok.raw + "' 后需要一个语句", labelTok.start, len(labelTok.raw));
+                return null;
+            }
+            let s = LabeledStmt();
+            s.label = labelTok.raw;
+            s.body = inner;
+            s.start = labelTok.start;
+            s.end = inner.end;
+            return s;
+        }
+
+        var k = this.curKind();
+        if (k == "Semicolon") { this.advance(); return null; }
+        if (k == "Import") { return this.parseImport(); }
+        if (k == "Class") { return this.parseClass(null); }
+        if (k == "Struct") { return this.parseStruct(null); }
+        if (k == "Interface") { return this.parseInterface(null); }
+        if (k == "Enum") { return this.parseEnum(null); }
+        if (k == "Macro") { return this.parseMacro(); }
+        if (k == "Let" || k == "Var" || k == "Const") { return this.parseVarDecl(); }
+        if (k == "If") { return this.parseIf(); }
+        if (k == "While") { return this.parseWhile(); }
+        if (k == "Do") { return this.parseDoWhile(); }
+        if (k == "For") { return this.parseFor(); }
+        if (k == "Loop") { return this.parseLoop(); }
+        if (k == "Switch") { return this.parseSwitch(); }
+        if (k == "Return") { return this.parseReturn(); }
+        if (k == "Break") { return this.parseBreakContinue(true); }
+        if (k == "Continue") { return this.parseBreakContinue(false); }
+        if (k == "Try") { return this.parseTry(); }
+        if (k == "Throw") {
+            let kw = this.advance();
+            let v = this.parseExpression();
+            let s = ThrowStmt();
+            s.value = v;
+            s.start = kw.start;
+            s.end = v.end;
+            return s;
+        }
+        if (k == "Pub" || k == "Static" || k == "Override" || k == "Abstract" || k == "Virtual") {
+            return this.parseModifiedDecl();
+        }
+        if (k == "Fn" && this.peekKind() == "LParen") { return this.parseExprStmt(); }
+        if (k == "Fn") { return this.parseModifiedDecl(); }
+        return this.parseExprStmt();
+    }
+
+    fn parseExprStmt() {
+        let e = this.parseExpression();
+        let s = ExprStmt();
+        s.expr = e;
+        s.start = e.start;
+        s.end = e.end;
+        return s;
+    }
+
+    fn parseModifiedDecl() {
+        let mods = this.parseModifiers();
+        var k = this.curKind();
+        if (k == "Fn") {
+            if (mods.get("virtual") || mods.get("override") || mods.get("abstract")) {
+                this.report("E2011", "顶层函数不能使用 virtual / override / abstract 修饰", mods.get("start"), mods.get("len"));
+            }
+            return this.parseFnDecl(mods);
+        }
+        if (k == "Class") {
+            if (mods.get("virtual") || mods.get("override")) {
+                this.report("E2011", "'virtual' / 'override' 只能修饰类方法", mods.get("start"), mods.get("len"));
+            }
+            return this.parseClass(mods);
+        }
+        if (k == "Struct") {
+            if (mods.get("virtual") || mods.get("override") || mods.get("abstract") || mods.get("static")) {
+                this.report("E2011", "struct 只能使用 'pub' 修饰", mods.get("start"), mods.get("len"));
+            }
+            return this.parseStruct(mods);
+        }
+        if (k == "Interface") {
+            if (mods.get("virtual") || mods.get("override") || mods.get("abstract")) {
+                this.report("E2011", "'virtual' / 'override' / 'abstract' 只能修饰类方法", mods.get("start"), mods.get("len"));
+            }
+            return this.parseInterface(mods);
+        }
+        if (k == "Enum") {
+            if (mods.get("virtual") || mods.get("override") || mods.get("abstract")) {
+                this.report("E2011", "'virtual' / 'override' / 'abstract' 只能修饰类方法", mods.get("start"), mods.get("len"));
+            }
+            return this.parseEnum(mods);
+        }
+        if (k == "Let" || k == "Var" || k == "Const") {
+            let decl = this.parseVarDecl();
+            if (mods.get("static") || mods.get("override") || mods.get("abstract") || mods.get("virtual")) {
+                this.report("E2011", "局部变量不能使用 static / override / abstract / virtual 修饰", mods.get("start"), mods.get("len"));
+            }
+            return decl;
+        }
+        this.report("E2011", "修饰符之后应为 fn / class / struct / interface / enum / let / var / const，但读到 " + this.curKind(), this.cur().start, len(this.cur().raw));
+        return this.parseExprStmt();
+    }
+
+    // 修饰符：返回 {pub: Bool, static: Bool, override: Bool, abstract: Bool, virtual: Bool, start: Int, len: Int}
+    fn parseModifiers() {
+        var ispub = false;
+        var stat = false;
+        var ovr = false;
+        var abs = false;
+        var vir = false;
+        var start = 0;
+        var end = 0;
+        while (true) {
+            var k = this.curKind();
+            if (k == "Pub") {
+                if (ispub) { this.report("E2010", "重复的 'pub' 修饰", this.cur().start, len(this.cur().raw)); }
+                else { ispub = true; }
+                let t = this.advance();
+                if (start == 0 && end == 0) { start = t.start; }
+                end = this.tokEnd(t);
+            } else if (k == "Static") {
+                if (stat) { this.report("E2010", "重复的 'static' 修饰", this.cur().start, len(this.cur().raw)); }
+                else { stat = true; }
+                let t = this.advance();
+                if (start == 0 && end == 0) { start = t.start; }
+                end = this.tokEnd(t);
+            } else if (k == "Override") {
+                if (ovr) { this.report("E2010", "重复的 'override' 修饰", this.cur().start, len(this.cur().raw)); }
+                else { ovr = true; }
+                let t = this.advance();
+                if (start == 0 && end == 0) { start = t.start; }
+                end = this.tokEnd(t);
+            } else if (k == "Abstract") {
+                if (abs) { this.report("E2010", "重复的 'abstract' 修饰", this.cur().start, len(this.cur().raw)); }
+                else { abs = true; }
+                let t = this.advance();
+                if (start == 0 && end == 0) { start = t.start; }
+                end = this.tokEnd(t);
+            } else if (k == "Virtual") {
+                if (vir) { this.report("E2010", "重复的 'virtual' 修饰", this.cur().start, len(this.cur().raw)); }
+                else { vir = true; }
+                let t = this.advance();
+                if (start == 0 && end == 0) { start = t.start; }
+                end = this.tokEnd(t);
+            } else {
+                break;
+            }
+        }
+        let m = Map();
+        m["pub"] = ispub;
+        m["static"] = stat;
+        m["override"] = ovr;
+        m["abstract"] = abs;
+        m["virtual"] = vir;
+        m["start"] = start;
+        m["len"] = end - start;
+        return m;
+    }
+
+    fn parseVarDecl() {
+        let kw = this.advance();
+        var kind = "Let";
+        if (kw.kind == "Var") { kind = "Var"; }
+        if (kw.kind == "Const") { kind = "Const"; }
+        let name = this.expectIdent("变量名");
+        var nameStart = kw.start;
+        var nameEnd = this.tokEnd(kw);
+        if (name != "") {
+            nameStart = this.tokens.get(this.index - 1).start;
+            nameEnd = this.tokEnd(this.tokens.get(this.index - 1));
+        }
+        var typeName = null;
+        if (this.matchToken("Colon")) { typeName = this.parseType(); }
+        var value = null;
+        if (this.matchToken("Assign")) { value = this.parseExpression(); }
+        if (value == null && kind != "Var") {
+            this.report("E2002", (kind == "Const" ? "'const' 必须初始化" : "'let' 必须初始化"), kw.start, len(kw.raw));
+        }
+        if (value == null && typeName == null && kind == "Var") {
+            this.report("E2002", "'var' 若不初始化则必须给出类型标注", kw.start, len(kw.raw));
+        }
+        let s = VarDeclStmt();
+        s.kind = kind;
+        s.name = name;
+        s.typeName = typeName;
+        s.value = value;
+        s.start = kw.start;
+        if (value != null) { s.end = value.end; }
+        else if (typeName != null) { s.end = typeName.end; }
+        else { s.end = this.tokEnd(kw); }
+        return s;
+    }
+
+    fn parseIf() {
+        let kw = this.advance();
+        let cond = this.parseExpression();
+        let thenBlock = this.parseBlock("if 条件");
+        var elseBranch = null;
+        if (this.matchToken("Else")) {
+            if (this.check("If")) { elseBranch = this.parseIf(); }
+            else { elseBranch = this.parseBlock("else"); }
+        }
+        let s = IfStmt();
+        s.cond = cond;
+        s.thenBlock = thenBlock;
+        s.elseBranch = elseBranch;
+        s.start = kw.start;
+        if (elseBranch != null) { s.end = elseBranch.end; } else { s.end = thenBlock.end; }
+        return s;
+    }
+
+    fn parseIfExpr() {
+        let kw = this.advance();
+        let cond = this.parseExpression();
+        let thenExpr = this.parseBranchValue("if");
+        var elseExpr = null;
+        if (this.matchToken("Else")) {
+            if (this.check("If")) { elseExpr = this.parseIfExpr(); }
+            else { elseExpr = this.parseBranchValue("else"); }
+        } else {
+            this.report("E2005", "if 作为表达式时必须有 else 分支", this.cur().start, len(this.cur().raw));
+            let n = LiteralExpr();
+            n.litKind = "Null";
+            n.start = this.cur().start;
+            n.end = this.tokEnd(this.cur());
+            elseExpr = n;
+        }
+        let e = IfExpr();
+        e.cond = cond;
+        e.thenExpr = thenExpr;
+        e.elseExpr = elseExpr;
+        e.start = kw.start;
+        e.end = elseExpr.end;
+        return e;
+    }
+
+    fn parseBranchValue(context) {
+        if (this.check("LBrace")) { return this.parseValueBlock(context + " 分支"); }
+        return this.parseExpression();
+    }
+
+    fn parseValueBlock(context) {
+        let block = this.parseBlock(context);
+        let e = BlockValueExpr();
+        e.block = block;
+        e.start = block.start;
+        e.end = block.end;
+        return e;
+    }
+
+    fn parseWhile() {
+        let kw = this.advance();
+        let cond = this.parseExpression();
+        let body = this.parseBlock("while 条件");
+        let s = WhileStmt();
+        s.cond = cond;
+        s.body = body;
+        s.start = kw.start;
+        s.end = body.end;
+        return s;
+    }
+
+    fn parseDoWhile() {
+        let kw = this.advance();
+        let body = this.parseBlock("do");
+        this.expect("While", "do 块之后需要 'while'");
+        this.expect("LParen", "'while' 后需要 '('");
+        let cond = this.parseExpression();
+        let rp = this.expect("RParen", "缺少 ')'");
+        let s = DoWhileStmt();
+        s.body = body;
+        s.cond = cond;
+        s.start = kw.start;
+        s.end = this.tokEnd(rp);
+        return s;
+    }
+
+    fn parseFor() {
+        let kw = this.advance();
+        let name = this.expectIdent("循环变量名");
+        var nameStart = kw.start;
+        var nameEnd = this.tokEnd(kw);
+        if (name != "") {
+            nameStart = this.tokens.get(this.index - 1).start;
+            nameEnd = this.tokEnd(this.tokens.get(this.index - 1));
+        }
+        var typeName = null;
+        if (this.matchToken("Colon")) { typeName = this.parseType(); }
+        this.expect("In", "'for' 循环需要 'in'");
+        let iter = this.parseExpression();
+        let body = this.parseBlock("for 循环");
+        let s = ForStmt();
+        s.name = name;
+        s.iterable = iter;
+        s.body = body;
+        s.start = kw.start;
+        s.end = body.end;
+        return s;
+    }
+
+    fn parseLoop() {
+        let kw = this.advance();
+        let body = this.parseBlock("loop");
+        let s = LoopStmt();
+        s.body = body;
+        s.start = kw.start;
+        s.end = body.end;
+        return s;
+    }
+
+    fn parseSwitch() {
+        let kw = this.advance();
+        this.expect("LParen", "'switch' 后需要 '('");
+        let subject = this.parseExpression();
+        this.expect("RParen", "缺少 ')'");
+        let sw = SwitchStmt();
+        sw.subject = subject;
+        if (!this.check("LBrace")) {
+            this.report("E2006", "'switch' 需要 '{'", this.cur().start, len(this.cur().raw));
+            sw.start = kw.start;
+            sw.end = subject.end;
+            return sw;
+        }
+        this.advance();
+        while (!this.atEnd() && !this.check("RBrace")) {
+            if (this.matchToken("Semicolon")) { continue; }
+            if (this.check("Case")) {
+                let c = this.advance();
+                let value = this.parseExpression();
+                let body = this.parseBlock("case");
+                let sc = SwitchCase();
+                sc.value = value;
+                sc.body = body;
+                sc.start = c.start;
+                sc.end = body.end;
+                sw.cases.push(sc);
+                continue;
+            }
+            if (this.check("Default")) {
+                let d = this.advance();
+                if (sw.defaultBlock != null) {
+                    this.report("E3008", "switch 已经有 default 分支", d.start, len(d.raw));
+                }
+                let body = this.parseBlock("default");
+                if (sw.defaultBlock == null) { sw.defaultBlock = body; }
+                continue;
+            }
+            this.report("E2007", "switch 里只能是 'case 值 { ... }' 或 'default { ... }'", this.cur().start, len(this.cur().raw));
+            this.advance();
+        }
+        let rb = this.expect("RBrace", "缺少 '}'");
+        sw.start = kw.start;
+        sw.end = this.tokEnd(rb);
+        return sw;
+    }
+
+    fn parseBreakContinue(isBreak) {
+        let kw = this.advance();
+        var label = null;
+        var end = this.tokEnd(kw);
+        if (this.check("Identifier")) {
+            let t = this.advance();
+            label = t.raw;
+            end = this.tokEnd(t);
+        }
+        if (isBreak) {
+            let s = BreakStmt();
+            s.label = label;
+            s.start = kw.start;
+            s.end = end;
+            return s;
+        }
+        let s = ContinueStmt();
+        s.label = label;
+        s.start = kw.start;
+        s.end = end;
+        return s;
+    }
+
+    fn parseStruct(mods) {
+        let kw = this.advance();
+        let name = this.expectIdent("结构体名");
+        var nameStart = kw.start;
+        var nameEnd = this.tokEnd(kw);
+        if (name != "") {
+            nameStart = this.tokens.get(this.index - 1).start;
+            nameEnd = this.tokEnd(this.tokens.get(this.index - 1));
+        }
+        let decl = ClassDecl();
+        decl.name = name;
+        decl.isStruct = true;
+        if (mods != null && mods.get("pub")) { decl.isPub = true; }
+        if (!this.check("LBrace")) {
+            this.report("E2006", "struct 定义需要 '{'", this.cur().start, len(this.cur().raw));
+            decl.start = kw.start;
+            decl.end = nameEnd;
+            return decl;
+        }
+        this.advance();
+        while (!this.atEnd() && !this.check("RBrace")) {
+            let before = this.index;
+            if (this.matchToken("Semicolon")) { continue; }
+            if (this.check("Comma")) { this.advance(); continue; }
+            if (this.check("Fn")) {
+                this.report("E2011", "struct 只能声明字段，不能声明方法", this.cur().start, len(this.cur().raw));
+                this.parseMethod(null, false, false);
+                continue;
+            }
+            if (this.curKind() == "Identifier" && this.cur().raw == "init" && this.peekKind() == "LParen") {
+                this.report("E2011", "struct 不支持 init，构造参数就是字段", this.cur().start, len(this.cur().raw));
+                this.parseMethod(null, true, false);
+                continue;
+            }
+            let fname = this.expectIdent("字段名");
+            var fstart = this.cur().start;
+            var fend = len(this.cur().raw);
+            if (fname != "") {
+                fstart = this.tokens.get(this.index - 1).start;
+                fend = len(this.tokens.get(this.index - 1).raw);
+            }
+            var typeName = null;
+            if (this.matchToken("Colon")) { typeName = this.parseType(); }
+            else {
+                this.report("E2003", "struct 字段需要类型，例如 x: Int", fstart, fend);
+            }
+            if (this.matchToken("Assign")) {
+                this.report("E2011", "struct 字段不能有默认值", fstart, fend);
+                this.parseExpression();
+            }
+            let fd = FieldDecl();
+            fd.kind = "Let";
+            fd.name = fname;
+            fd.typeName = typeName;
+            fd.start = fstart;
+            if (typeName != null) { fd.end = typeName.end; } else { fd.end = fstart + fend; }
+            decl.members.push(fd);
+            this.matchToken("Semicolon");
+            if (this.index == before) { this.advance(); }
+        }
+        let rb = this.expect("RBrace", "缺少 '}'");
+        decl.start = kw.start;
+        decl.end = this.tokEnd(rb);
+        return decl;
+    }
+
+    fn parseReturn() {
+        let kw = this.advance();
+        var value = null;
+        if (startsExpression(this.curKind()) && this.continues()) {
+            value = this.parseExpression();
+        }
+        let s = ReturnStmt();
+        s.value = value;
+        s.start = kw.start;
+        if (value != null) { s.end = value.end; } else { s.end = this.tokEnd(kw); }
+        return s;
+    }
+
+    fn parseTry() {
+        let kw = this.advance();
+        let body = this.parseBlock("try");
+        var catchName = null;
+        var catchBody = null;
+        var finallyBody = null;
+        if (this.matchToken("Catch")) {
+            if (this.check("Identifier")) {
+                catchName = this.advance().raw;
+            }
+            catchBody = this.parseBlock("catch");
+        }
+        if (this.matchToken("Finally")) {
+            finallyBody = this.parseBlock("finally");
+        }
+        if (catchBody == null && finallyBody == null) {
+            this.report("E2005", "'try' 需要 'catch' 或 'finally' 分支", kw.start, len(kw.raw));
+        }
+        let s = TryStmt();
+        s.body = body;
+        s.catchName = catchName;
+        s.catchBody = catchBody;
+        s.finallyBody = finallyBody;
+        s.start = kw.start;
+        if (finallyBody != null) { s.end = finallyBody.end; }
+        else if (catchBody != null) { s.end = catchBody.end; }
+        else { s.end = body.end; }
+        return s;
+    }
+
+    fn parseImport() {
+        let kw = this.advance();
+        var path = "";
+        var pathStart = this.cur().start;
+        var pathEnd = len(this.cur().raw);
+        if (this.check("StringLiteral")) {
+            let t = this.advance();
+            path = this.stripStrQuotes(t.raw);
+            pathStart = t.start;
+            pathEnd = len(t.raw);
+        } else {
+            this.report("E2001", "'import' 后需要模块路径字符串", this.cur().start, len(this.cur().raw));
+        }
+        var alias = null;
+        var aliasEnd = pathStart + pathEnd;
+        if (this.matchToken("As")) {
+            alias = this.expectIdent("别名");
+            let at = this.tokens.get(this.index - 1);
+            aliasEnd = this.tokEnd(at);
+        }
+        let s = ImportStmt();
+        s.path = path;
+        s.alias = alias;
+        s.start = kw.start;
+        s.end = aliasEnd;
+        return s;
+    }
+
+    fn stripStrQuotes(raw) {
+        if (len(raw) >= 2) {
+            if (raw.charAt(0) == "\"" && raw.charAt(len(raw) - 1) == "\"") {
+                var r = "";
+                var i = 1;
+                while (i < len(raw) - 1) { r = r + raw.charAt(i); i = i + 1; }
+                return r;
+            }
+        }
+        return raw;
+    }
+
+    fn parseMacro() {
+        let kw = this.advance();
+        let name = this.expectIdent("宏名");
+        var nameStart = kw.start;
+        var nameEnd = this.tokEnd(kw);
+        if (name != "") {
+            nameStart = this.tokens.get(this.index - 1).start;
+            nameEnd = this.tokEnd(this.tokens.get(this.index - 1));
+        }
+        let decl = MacroDecl();
+        decl.name = name;
+        if (this.matchToken("Assign")) {
+            decl.value = this.parseExpression();
+            this.matchToken("Semicolon");
+            decl.start = kw.start;
+            decl.end = decl.value.end;
+            return decl;
+        }
+        if (this.check("LParen")) {
+            this.advance();
+            while (!this.atEnd() && !this.check("RParen") && !this.check("LBrace")) {
+                let before = this.index;
+                let pn = this.expectIdent("宏形参名");
+                var pt = null;
+                if (this.matchToken("Colon")) { pt = this.parseType(); }
+                let p = ParamNode();
+                p.name = pn;
+                p.typeName = pt;
+                p.start = this.tokens.get(this.index - 1).start;
+                p.end = this.tokEnd(this.tokens.get(this.index - 1));
+                decl.params.push(p);
+                if (!this.matchToken("Comma")) { break; }
+                if (this.index == before) { this.advance(); }
+            }
+            this.expect("RParen", "宏形参列表需要闭合的 ')'");
+            decl.body = this.parseBlock("宏 '" + name + "'");
+            decl.start = kw.start;
+            decl.end = decl.body.end;
+            return decl;
+        }
+        this.report("E2005", "macro 定义需要 '=' 或形参列表", this.cur().start, len(this.cur().raw));
+        let n = LiteralExpr();
+        n.litKind = "Null";
+        n.start = this.cur().start;
+        n.end = this.tokEnd(this.cur());
+        decl.value = n;
+        decl.start = kw.start;
+        decl.end = n.end;
+        return decl;
+    }
+
+    fn parseFnDecl(mods) {
+        let kw = this.advance();
+        let name = this.expectIdent("函数名");
+        var nameStart = kw.start;
+        if (name != "") { nameStart = this.tokens.get(this.index - 1).start; }
+        this.parseTypeParams();
+        let sig = this.parseSignature();
+        let body = this.parseBlock("函数 '" + name + "'");
+        let decl = FnDecl();
+        decl.name = name;
+        decl.params = sig.get("params");
+        decl.returnType = sig.get("ret");
+        decl.body = body;
+        if (mods != null && mods.get("pub")) { decl.isPub = true; }
+        var start0 = kw.start;
+        if (mods != null) {
+            start0 = mods.get("start");
+            if (mods.get("len") <= 0) { start0 = kw.start; }
+        }
+        decl.start = start0;
+        decl.end = body.end;
+        return decl;
+    }
+
+    fn parseTypeParams() {
+        let names = [];
+        if (!this.check("Lt")) { return names; }
+        this.advance();
+        while (true) {
+            let n = this.expectIdent("类型参数名");
+            if (n != "") { names.push(n); }
+            if (!this.matchToken("Comma")) { break; }
+        }
+        this.expectTypeClose("泛型参数列表缺少 '>'");
+        return names;
+    }
+
+    fn parseSignature() {
+        let params = [];
+        this.expect("LParen", "缺少 '('");
+        while (!this.atEnd() && !this.check("RParen") && !this.check("LBrace")) {
+            let before = this.index;
+            let name = this.expectIdent("参数名");
+            var pt = null;
+            if (this.matchToken("Colon")) { pt = this.parseType(); }
+            let p = ParamNode();
+            p.name = name;
+            p.typeName = pt;
+            if (name != "") {
+                let prev = this.tokens.get(this.index - 1);
+                p.start = prev.start;
+                p.end = this.tokEnd(prev);
+            }
+            params.push(p);
+            if (!this.matchToken("Comma")) { break; }
+            if (this.index == before) { this.advance(); }
+        }
+        this.expect("RParen", "缺少 ')'");
+        var ret = null;
+        if (this.matchToken("Colon")) { ret = this.parseType(); }
+        let m = Map();
+        m["params"] = params;
+        m["ret"] = ret;
+        return m;
+    }
+
+    fn parseClass(mods) {
+        let kw = this.advance();
+        let name = this.expectIdent("类名");
+        var nameStart = kw.start;
+        if (name != "") { nameStart = this.tokens.get(this.index - 1).start; }
+        let tps = this.parseTypeParams();
+        var baseType = null;
+        let ifaces = [];
+        if (this.matchToken("Colon")) {
+            baseType = this.parseType();
+            while (this.matchToken("Comma")) {
+                ifaces.push(this.parseType());
+            }
+        }
+        let members = this.parseClassMembers("类 '" + name + "'", false);
+        let decl = ClassDecl();
+        decl.name = name;
+        decl.baseType = baseType;
+        decl.ifaces = ifaces;
+        decl.members = members.stmts;
+        decl.typeParams = tps;
+        if (mods != null && mods.get("pub")) { decl.isPub = true; }
+        if (mods != null && mods.get("abstract")) { decl.isAbstract = true; }
+        var start0 = kw.start;
+        if (mods != null && mods.get("len") > 0) { start0 = mods.get("start"); }
+        decl.start = start0;
+        decl.end = members.end;
+        return decl;
+    }
+
+    fn parseInterface(mods) {
+        let kw = this.advance();
+        let name = this.expectIdent("接口名");
+        var nameStart = kw.start;
+        if (name != "") { nameStart = this.tokens.get(this.index - 1).start; }
+        this.parseTypeParams();
+        if (this.matchToken("Colon")) {
+            while (true) {
+                this.parseType();
+                if (!this.matchToken("Comma")) { break; }
+            }
+        }
+        let members = this.parseClassMembers("接口 '" + name + "'", true);
+        let decl = InterfaceDecl();
+        decl.name = name;
+        decl.members = members.stmts;
+        var start0 = kw.start;
+        if (mods != null && mods.get("len") > 0) { start0 = mods.get("start"); }
+        decl.start = start0;
+        decl.end = members.end;
+        return decl;
+    }
+
+    fn parseEnum(mods) {
+        let kw = this.advance();
+        let name = this.expectIdent("枚举名");
+        var nameStart = kw.start;
+        if (name != "") { nameStart = this.tokens.get(this.index - 1).start; }
+        let cases = [];
+        if (this.matchToken("LBrace")) {
+            while (!this.atEnd() && !this.check("RBrace")) {
+                let before = this.index;
+                let caseName = this.expectIdent("枚举成员名");
+                let c = EnumCaseNode();
+                c.name = caseName;
+                c.start = this.tokens.get(this.index - 1).start;
+                c.end = this.tokEnd(this.tokens.get(this.index - 1));
+                if (this.matchToken("LParen")) {
+                    while (true) {
+                        c.payload.push(this.parseType());
+                        if (!this.matchToken("Comma")) { break; }
+                    }
+                    let rp = this.expect("RParen", "缺少 ')'");
+                    c.end = this.tokEnd(rp);
+                }
+                cases.push(c);
+                if (!this.matchToken("Comma")) { break; }
+                if (this.index == before) { this.advance(); }
+            }
+            this.expect("RBrace", "缺少 '}'");
+        } else {
+            this.report("E2006", "枚举定义需要 '{'", this.cur().start, len(this.cur().raw));
+        }
+        let decl = EnumDecl();
+        decl.name = name;
+        decl.cases = cases;
+        if (mods != null && mods.get("pub")) { decl.isPub = true; }
+        decl.start = kw.start;
+        decl.end = this.tokEnd(this.tokens.get(this.index - 1));
+        return decl;
+    }
+
+    // 返回 BlockStmt（成员挂在其 stmts 上）
+    fn parseClassMembers(context, interfaceMode) {
+        let holder = BlockStmt();
+        if (!this.check("LBrace")) {
+            this.report("E2006", context + "定义需要 '{'", this.cur().start, len(this.cur().raw));
+            holder.start = this.cur().start;
+            holder.end = this.tokEnd(this.cur());
+            return holder;
+        }
+        let open = this.advance();
+        holder.start = open.start;
+        while (!this.atEnd() && !this.check("RBrace")) {
+            let before = this.index;
+            let m = this.parseClassMember(interfaceMode);
+            if (m != null) { holder.stmts.push(m); }
+            this.matchToken("Semicolon");
+            if (this.index == before) { this.advance(); }
+        }
+        if (this.check("RBrace")) {
+            let close = this.advance();
+            holder.end = this.tokEnd(close);
+        } else {
+            this.report("E2005", "'" + context + "' 没有闭合的 '}'", this.cur().start, len(this.cur().raw));
+            holder.end = this.tokEnd(this.cur());
+        }
+        return holder;
+    }
+
+    fn parseClassMember(interfaceMode) {
+        var k = this.curKind();
+        if (k == "Semicolon") { this.advance(); return null; }
+        if (k == "Identifier" && this.cur().raw == "init" && this.peekKind() == "LParen") {
+            return this.parseMethod(null, true, interfaceMode);
+        }
+        if (!(k == "Pub" || k == "Static" || k == "Override" || k == "Abstract" ||
+              k == "Virtual" || k == "Fn" || k == "Let" || k == "Var" || k == "Const")) {
+            this.report("E2001", "类成员应为 fn / var / let / const / init，但读到 " + this.curKind(), this.cur().start, len(this.cur().raw));
+            this.advance();
+            return null;
+        }
+        let mods = this.parseModifiers();
+        k = this.curKind();
+        if (k == "Fn") {
+            return this.parseMethod(mods, false, interfaceMode);
+        }
+        if (k == "Let" || k == "Var" || k == "Const") {
+            if (interfaceMode) {
+                this.report("E3035", "接口只能声明方法，不能声明字段", this.cur().start, len(this.cur().raw));
+            }
+            return this.parseField(mods);
+        }
+        if (k == "Identifier" && this.cur().raw == "init" && this.peekKind() == "LParen") {
+            if (mods.get("pub") || mods.get("static") || mods.get("override") || mods.get("abstract") || mods.get("virtual")) {
+                this.report("E2011", "构造器不能使用修饰符", mods.get("start"), mods.get("len"));
+            }
+            if (interfaceMode) {
+                this.report("E3035", "接口不能声明构造器", this.cur().start, len(this.cur().raw));
+            }
+            return this.parseMethod(null, true, interfaceMode);
+        }
+        this.report("E2001", "类成员应为 fn / var / let / const，但读到 " + this.curKind(), this.cur().start, len(this.cur().raw));
+        this.advance();
+        return null;
+    }
+
+    fn parseField(mods) {
+        let kw = this.advance();
+        var kind = "Let";
+        if (kw.kind == "Var") { kind = "Var"; }
+        if (kw.kind == "Const") { kind = "Const"; }
+        let name = this.expectIdent("字段名");
+        var nameStart = kw.start;
+        var nameEnd = this.tokEnd(kw);
+        if (name != "") {
+            nameStart = this.tokens.get(this.index - 1).start;
+            nameEnd = this.tokEnd(this.tokens.get(this.index - 1));
+        }
+        var typeName = null;
+        if (this.matchToken("Colon")) { typeName = this.parseType(); }
+        var value = null;
+        if (this.matchToken("Assign")) { value = this.parseExpression(); }
+        if (kind == "Let" && value == null && typeName == null) {
+            this.report("E2002", "'let' 字段必须初始化", kw.start, len(kw.raw));
+        }
+        let fd = FieldDecl();
+        fd.kind = kind;
+        fd.name = name;
+        fd.typeName = typeName;
+        fd.value = value;
+        if (mods != null) { fd.isStatic = mods.get("static") == true; }
+        var start0 = kw.start;
+        if (mods != null && mods.get("len") > 0) { start0 = mods.get("start"); }
+        fd.start = start0;
+        if (value != null) { fd.end = value.end; }
+        else if (typeName != null) { fd.end = typeName.end; }
+        else { fd.end = nameEnd; }
+        return fd;
+    }
+
+    fn parseMethod(mods, isCtor, interfaceMode) {
+        let kw = this.advance();
+        var name = "init";
+        var nameStart = kw.start;
+        var nameEnd = this.tokEnd(kw);
+        if (!isCtor) {
+            name = this.expectIdent("方法名");
+            nameStart = kw.start;
+            nameEnd = this.tokEnd(kw);
+            if (name != "") {
+                nameStart = this.tokens.get(this.index - 1).start;
+                nameEnd = this.tokEnd(this.tokens.get(this.index - 1));
+            }
+        }
+        if (!isCtor) { this.parseTypeParams(); }
+        let sig = this.parseSignature();
+        var body = null;
+        if (this.check("LBrace")) {
+            body = this.parseBlock("方法 '" + name + "'");
+        } else if (!(mods != null && mods.get("abstract")) && !interfaceMode) {
+            this.report("E2006", (isCtor ? "构造器需要函数体" : "方法 '" + name + "' 需要函数体"), this.cur().start, len(this.cur().raw));
+        }
+        if (!isCtor && mods != null) {
+            if (interfaceMode) {
+                if (mods.get("virtual")) {
+                    this.report("E2011", "接口方法本来就是虚的，不需要 'virtual'", mods.get("start"), mods.get("len"));
+                }
+            } else {
+                if (mods.get("virtual") && mods.get("static")) {
+                    this.report("E2011", "'static' 方法不是虚方法，不能加 'virtual'", mods.get("start"), mods.get("len"));
+                }
+                if (mods.get("virtual") && mods.get("abstract")) {
+                    this.report("E2011", "'abstract' 方法本身就是 virtual", mods.get("start"), mods.get("len"));
+                }
+                if (mods.get("static") && mods.get("override")) {
+                    this.report("E2011", "'static' 方法不能覆盖基类方法", mods.get("start"), mods.get("len"));
+                }
+            }
+        }
+        let m = MethodDecl();
+        m.name = name;
+        m.params = sig.get("params");
+        m.returnType = sig.get("ret");
+        m.body = body;
+        m.isCtor = isCtor;
+        if (mods != null) {
+            m.isStatic = mods.get("static") == true;
+            m.isVirtual = mods.get("virtual") == true;
+            m.isAbstract = mods.get("abstract") == true;
+            m.isOverride = mods.get("override") == true;
+        }
+        var start0 = kw.start;
+        if (mods != null && mods.get("len") > 0) { start0 = mods.get("start"); }
+        m.start = start0;
+        if (body != null) { m.end = body.end; } else { m.end = nameEnd; }
+        return m;
+    }
+
+    // ---- 类型 ----
+    fn parseType() {
+        if (this.matchToken("Fn")) {
+            this.expect("LParen", "函数类型需要 '('");
+            while (!this.atEnd() && !this.check("RParen")) {
+                let before = this.index;
+                this.parseType();
+                if (!this.matchToken("Comma")) { break; }
+                if (this.index == before) { this.advance(); }
+            }
+            this.expect("RParen", "缺少 ')'");
+            this.expect("Colon", "函数类型需要返回类型");
+            let ret = this.parseType();
+            let t = TypeNode();
+            t.name = "Fn";
+            t.end = ret.end;
+            return t;
+        }
+        if (this.check("Identifier") || this.check("Null")) {
+            let tk = this.advance();
+            let t = TypeNode();
+            if (tk.kind == "Null") { t.name = "Null"; } else { t.name = tk.raw; }
+            t.start = tk.start;
+            t.end = this.tokEnd(tk);
+            if (this.matchToken("Lt")) {
+                while (true) {
+                    t.args.push(this.parseType());
+                    if (!this.matchToken("Comma")) { break; }
+                }
+                let gt = this.expectTypeClose("缺少 '>'");
+                t.end = this.tokEnd(gt);
+            }
+            if (this.matchToken("Question")) {
+                let q = this.tokens.get(this.index - 1);
+                t.end = this.tokEnd(q);
+            }
+            return t;
+        }
+        this.report("E2003", "此处需要类型，但读到 " + this.curKind(), this.cur().start, len(this.cur().raw));
+        let t = TypeNode();
+        t.name = "?";
+        t.start = this.cur().start;
+        t.end = this.tokEnd(this.cur());
+        return t;
+    }
+
+    // ---- 表达式 ----
+    fn parseExpression() { return this.parseAssignment(); }
+
+    fn parseAssignment() {
+        let target = this.parseTernary();
+        var k = this.curKind();
+        if (isAssignKind(k)) {
+            if (!this.continues()) { return target; }
+            let op = this.advance();
+            let value = this.parseAssignment();
+            let e = AssignExpr();
+            e.target = target;
+            e.op = op.kind;
+            e.value = value;
+            e.start = target.start;
+            e.end = value.end;
+            return e;
+        }
+        return target;
+    }
+
+    fn parseTernary() {
+        let cond = this.parseCoalesce();
+        if (this.check("Question") && this.continues()) {
+            this.advance();
+            let thenExpr = this.parseAssignment();
+            this.expect("Colon", "三元表达式缺少 ':'");
+            let elseExpr = this.parseAssignment();
+            let e = TernaryExpr();
+            e.cond = cond;
+            e.thenExpr = thenExpr;
+            e.elseExpr = elseExpr;
+            e.start = cond.start;
+            e.end = elseExpr.end;
+            return e;
+        }
+        return cond;
+    }
+
+    fn parseCoalesce() {
+        var left = this.parseOr();
+        while (this.check("QuestionQuestion") && this.continues()) {
+            this.advance();
+            let right = this.parseOr();
+            let e = BinaryExpr();
+            e.op = "QuestionQuestion";
+            e.left = left;
+            e.right = right;
+            e.start = left.start;
+            e.end = right.end;
+            left = e;
+        }
+        return left;
+    }
+
+    fn parseOr() {
+        var left = this.parseAnd();
+        while ((this.check("PipePipe") || this.check("Or")) && this.continues()) {
+            this.advance();
+            let right = this.parseAnd();
+            let e = BinaryExpr();
+            e.op = "PipePipe";
+            e.left = left;
+            e.right = right;
+            e.start = left.start;
+            e.end = right.end;
+            left = e;
+        }
+        return left;
+    }
+
+    fn parseAnd() {
+        var left = this.parseBitOr();
+        while ((this.check("AmpAmp") || this.check("And")) && this.continues()) {
+            this.advance();
+            let right = this.parseBitOr();
+            let e = BinaryExpr();
+            e.op = "AmpAmp";
+            e.left = left;
+            e.right = right;
+            e.start = left.start;
+            e.end = right.end;
+            left = e;
+        }
+        return left;
+    }
+
+    fn parseBitOr() {
+        var left = this.parseBitXor();
+        while (this.check("Pipe") && this.continues()) {
+            this.advance();
+            let right = this.parseBitXor();
+            let e = BinaryExpr();
+            e.op = "Pipe";
+            e.left = left;
+            e.right = right;
+            e.start = left.start;
+            e.end = right.end;
+            left = e;
+        }
+        return left;
+    }
+
+    fn parseBitXor() {
+        var left = this.parseBitAnd();
+        while (this.check("Caret") && this.continues()) {
+            this.advance();
+            let right = this.parseBitAnd();
+            let e = BinaryExpr();
+            e.op = "Caret";
+            e.left = left;
+            e.right = right;
+            e.start = left.start;
+            e.end = right.end;
+            left = e;
+        }
+        return left;
+    }
+
+    fn parseBitAnd() {
+        var left = this.parseEquality();
+        while (this.check("Amp") && this.continues()) {
+            this.advance();
+            let right = this.parseEquality();
+            let e = BinaryExpr();
+            e.op = "Amp";
+            e.left = left;
+            e.right = right;
+            e.start = left.start;
+            e.end = right.end;
+            left = e;
+        }
+        return left;
+    }
+
+    fn parseEquality() {
+        var left = this.parseRelational();
+        while ((this.check("EqEq") || this.check("BangEq")) && this.continues()) {
+            let op = this.advance();
+            let right = this.parseRelational();
+            let e = BinaryExpr();
+            e.op = op.kind;
+            e.left = left;
+            e.right = right;
+            e.start = left.start;
+            e.end = right.end;
+            left = e;
+        }
+        return left;
+    }
+
+    fn parseRelational() {
+        var left = this.parseShift();
+        while (true) {
+            var k = this.curKind();
+            let isOp = k == "Lt" || k == "LtEq" || k == "Gt" || k == "GtEq" || k == "Is" || k == "As";
+            if (!isOp || !this.continues()) { break; }
+            let op = this.advance();
+            if (op.kind == "Is") {
+                let t = this.parseType();
+                let e = IsExpr();
+                e.target = left;
+                e.typeName = t;
+                e.start = left.start;
+                e.end = t.end;
+                left = e;
+            } else if (op.kind == "As") {
+                let t = this.parseType();
+                let e = CastExpr();
+                e.target = left;
+                e.typeName = t;
+                e.start = left.start;
+                e.end = t.end;
+                left = e;
+            } else {
+                let right = this.parseShift();
+                let e = BinaryExpr();
+                e.op = op.kind;
+                e.left = left;
+                e.right = right;
+                e.start = left.start;
+                e.end = right.end;
+                left = e;
+            }
+        }
+        return left;
+    }
+
+    fn parseShift() {
+        var left = this.parseAdditive();
+        while ((this.check("Shl") || this.check("Shr")) && this.continues()) {
+            let op = this.advance();
+            let right = this.parseAdditive();
+            let e = BinaryExpr();
+            e.op = op.kind;
+            e.left = left;
+            e.right = right;
+            e.start = left.start;
+            e.end = right.end;
+            left = e;
+        }
+        return left;
+    }
+
+    fn parseAdditive() {
+        var left = this.parseMultiplicative();
+        while ((this.check("Plus") || this.check("Minus")) && this.continues()) {
+            let op = this.advance();
+            let right = this.parseMultiplicative();
+            let e = BinaryExpr();
+            e.op = op.kind;
+            e.left = left;
+            e.right = right;
+            e.start = left.start;
+            e.end = right.end;
+            left = e;
+        }
+        return left;
+    }
+
+    fn parseMultiplicative() {
+        var left = this.parseUnary();
+        while ((this.check("Star") || this.check("Slash") || this.check("Percent")) && this.continues()) {
+            let op = this.advance();
+            let right = this.parseUnary();
+            let e = BinaryExpr();
+            e.op = op.kind;
+            e.left = left;
+            e.right = right;
+            e.start = left.start;
+            e.end = right.end;
+            left = e;
+        }
+        return left;
+    }
+
+    fn parseUnary() {
+        var k = this.curKind();
+        if (k == "Minus" || k == "Bang" || k == "Not" || k == "Tilde") {
+            let op = this.advance();
+            let operand = this.parseUnary();
+            let e = UnaryExpr();
+            e.op = op.kind;
+            e.operand = operand;
+            e.start = op.start;
+            e.end = operand.end;
+            return e;
+        }
+        return this.parsePostfix();
+    }
+
+    fn parsePostfix() {
+        var expr = this.parsePrimary();
+        while (true) {
+            var k = this.curKind();
+            if (k == "Dot" || k == "QuestionDot") {
+                this.advance();
+                let name = this.expectIdent("成员名");
+                var nameStart = this.cur().start;
+                var nameEnd = len(this.cur().raw);
+                if (name != "") {
+                    nameStart = this.tokens.get(this.index - 1).start;
+                    nameEnd = len(this.tokens.get(this.index - 1).raw);
+                }
+                let m = MemberExpr();
+                m.target = expr;
+                m.memberName = name;
+                m.nullSafe = (k == "QuestionDot");
+                m.start = expr.start;
+                m.end = nameStart + nameEnd;
+                expr = m;
+                continue;
+            }
+            if ((k == "LParen" || k == "LBracket") && this.continues()) {
+                if (k == "LParen") {
+                    this.advance();
+                    let call = CallExpr();
+                    call.callee = expr;
+                    while (!this.atEnd() && !this.check("RParen")) {
+                        let before = this.index;
+                        call.args.push(this.parseExpression());
+                        if (!this.matchToken("Comma")) { break; }
+                        if (this.index == before) { this.advance(); }
+                    }
+                    let rp = this.expect("RParen", "缺少 ')'");
+                    call.start = expr.start;
+                    call.end = this.tokEnd(rp);
+                    expr = call;
+                } else {
+                    this.advance();
+                    let index = this.parseExpression();
+                    let rb = this.expect("RBracket", "缺少 ']'");
+                    let ix = IndexExpr();
+                    ix.target = expr;
+                    ix.index = index;
+                    ix.start = expr.start;
+                    ix.end = this.tokEnd(rb);
+                    expr = ix;
+                }
+                continue;
+            }
+            break;
+        }
+        return expr;
+    }
+
+    fn parsePrimary() {
+        let t = this.cur();
+        let k = t.kind;
+        if (k == "IntLiteral") {
+            this.advance();
+            let e = LiteralExpr();
+            e.litKind = "Int";
+            e.raw = t.raw;
+            e.start = t.start;
+            e.end = this.tokEnd(t);
+            return e;
+        }
+        if (k == "FloatLiteral") {
+            this.advance();
+            let e = LiteralExpr();
+            e.litKind = "Float";
+            e.raw = t.raw;
+            e.start = t.start;
+            e.end = this.tokEnd(t);
+            return e;
+        }
+        if (k == "StringLiteral") {
+            this.advance();
+            let e = LiteralExpr();
+            e.litKind = "Str";
+            e.raw = t.raw;
+            e.start = t.start;
+            e.end = this.tokEnd(t);
+            return e;
+        }
+        if (k == "True" || k == "False") {
+            this.advance();
+            let e = LiteralExpr();
+            e.litKind = "Bool";
+            e.raw = (k == "True" ? "true" : "false");
+            e.start = t.start;
+            e.end = this.tokEnd(t);
+            return e;
+        }
+        if (k == "Null") {
+            this.advance();
+            let e = LiteralExpr();
+            e.litKind = "Null";
+            e.start = t.start;
+            e.end = this.tokEnd(t);
+            return e;
+        }
+        if (k == "Identifier") {
+            this.advance();
+            let e = NameExpr();
+            e.name = t.raw;
+            e.start = t.start;
+            e.end = this.tokEnd(t);
+            return e;
+        }
+        if (k == "This") {
+            this.advance();
+            let e = ThisExpr();
+            e.start = t.start;
+            e.end = this.tokEnd(t);
+            return e;
+        }
+        if (k == "Super") {
+            this.advance();
+            let e = SuperExpr();
+            e.start = t.start;
+            e.end = this.tokEnd(t);
+            return e;
+        }
+        if (k == "New") { return this.parseNew(); }
+        if (k == "LParen") {
+            this.advance();
+            let inner = this.parseExpression();
+            var end = 0;
+            if (this.check("RParen")) { end = this.tokEnd(this.advance()); }
+            else { end = this.tokEnd(this.tokens.get(this.index - 1)); }
+            inner.start = t.start;
+            inner.end = end;
+            return inner;
+        }
+        if (k == "LBracket") { return this.parseListLiteral(); }
+        if (k == "LBrace") { return this.parseMapLiteral(); }
+        if (k == "Pipe" || k == "PipePipe") { return this.parseArrowLambda(); }
+        if (k == "Fn") { return this.parseAnonymousFn(); }
+        if (k == "Match") { return this.parseMatch(); }
+        if (k == "If") { return this.parseIfExpr(); }
+
+        this.report("E2002", "此处需要表达式，但读到 " + k, t.start, len(t.raw));
+        if (!this.atEnd()) { this.advance(); }
+        let e = LiteralExpr();
+        e.litKind = "Null";
+        e.start = t.start;
+        e.end = this.tokEnd(t);
+        return e;
+    }
+
+    fn parseNew() {
+        let kw = this.advance();
+        let typeName = this.parseType();
+        let e = NewExpr();
+        e.typeName = typeName;
+        if (this.check("LParen")) {
+            this.advance();
+            while (!this.atEnd() && !this.check("RParen")) {
+                let before = this.index;
+                e.args.push(this.parseExpression());
+                if (!this.matchToken("Comma")) { break; }
+                if (this.index == before) { this.advance(); }
+            }
+            let rp = this.expect("RParen", "缺少 ')'");
+            e.start = kw.start;
+            e.end = this.tokEnd(rp);
+            return e;
+        }
+        this.report("E2005", "'new' 后需要构造调用", this.cur().start, len(this.cur().raw));
+        e.start = kw.start;
+        e.end = this.tokEnd(this.cur());
+        return e;
+    }
+
+    fn parseListLiteral() {
+        let lb = this.advance();
+        let list = ListExpr();
+        while (!this.atEnd() && !this.check("RBracket")) {
+            let before = this.index;
+            list.elements.push(this.parseExpression());
+            if (!this.matchToken("Comma")) { break; }
+            if (this.index == before) { this.advance(); }
+        }
+        let rb = this.expect("RBracket", "缺少 ']'");
+        list.start = lb.start;
+        list.end = this.tokEnd(rb);
+        return list;
+    }
+
+    fn parseMapLiteral() {
+        let lb = this.advance();
+        let map = MapExpr();
+        while (!this.atEnd() && !this.check("RBrace")) {
+            let before = this.index;
+            var key = this.parseExpression();
+            if (key is NameExpr) {
+                let k2 = LiteralExpr();
+                k2.litKind = "Str";
+                k2.raw = key.name;
+                k2.start = key.start;
+                k2.end = key.end;
+                key = k2;
+            }
+            this.expect("Colon", "映射字面量需要 ':' 分隔键值");
+            let value = this.parseExpression();
+            let entry = MapEntry();
+            entry.key = key;
+            entry.value = value;
+            entry.start = key.start;
+            entry.end = value.end;
+            map.entries.push(entry);
+            if (!this.matchToken("Comma")) { break; }
+            if (this.index == before) { this.advance(); }
+        }
+        let rb = this.expect("RBrace", "缺少 '}'");
+        map.start = lb.start;
+        map.end = this.tokEnd(rb);
+        return map;
+    }
+
+    fn parseArrowLambda() {
+        let start = this.cur();
+        let params = [];
+        if (this.check("PipePipe")) {
+            this.advance();
+        } else {
+            this.advance();
+            while (!this.atEnd() && !this.check("Pipe")) {
+                let before = this.index;
+                let name = this.expectIdent("参数名");
+                var pt = null;
+                if (this.matchToken("Colon")) { pt = this.parseType(); }
+                let p = ParamNode();
+                p.name = name;
+                p.typeName = pt;
+                if (name != "") {
+                    let prev = this.tokens.get(this.index - 1);
+                    p.start = prev.start;
+                    p.end = this.tokEnd(prev);
+                }
+                params.push(p);
+                if (!this.matchToken("Comma")) { break; }
+                if (this.index == before) { this.advance(); }
+            }
+            this.expect("Pipe", "lambda 参数列表需要闭合的 '|'");
+        }
+        let body = this.parseExpression();
+        let lambda = LambdaExpr();
+        lambda.params = params;
+        lambda.body = body;
+        lambda.isBlock = false;
+        lambda.start = start.start;
+        lambda.end = body.end;
+        return lambda;
+    }
+
+    fn parseAnonymousFn() {
+        let kw = this.advance();
+        let sig = this.parseSignature();
+        let body = this.parseBlock("匿名函数");
+        let lambda = LambdaExpr();
+        lambda.params = sig.get("params");
+        lambda.body = body;
+        lambda.isBlock = true;
+        lambda.start = kw.start;
+        lambda.end = body.end;
+        return lambda;
+    }
+
+    fn parseMatch() {
+        let kw = this.advance();
+        let subject = this.parseExpression();
+        let me = MatchExpr();
+        me.subject = subject;
+        if (this.check("LBrace")) {
+            this.advance();
+            while (!this.atEnd() && !this.check("RBrace")) {
+                let before = this.index;
+                me.arms.push(this.parseMatchArm());
+                this.matchToken("Comma");
+                if (this.index == before) { this.advance(); }
+            }
+            let rp = this.expect("RBrace", "缺少 '}'");
+            me.start = kw.start;
+            me.end = this.tokEnd(rp);
+        } else {
+            this.report("E2006", "'match' 需要 '{'", this.cur().start, len(this.cur().raw));
+            me.start = kw.start;
+            me.end = this.tokEnd(this.cur());
+        }
+        return me;
+    }
+
+    fn parseMatchArm() {
+        let pattern = this.parsePattern();
+        var guard = null;
+        if (this.matchToken("When")) { guard = this.parseExpression(); }
+        let arrow = this.expect("FatArrow", "match 分支需要 '=>'");
+        var body = null;
+        if (this.check("LBrace")) { body = this.parseValueBlock("match 分支"); }
+        else { body = this.parseExpression(); }
+        let arm = MatchArmNode();
+        arm.pattern = pattern;
+        arm.guard = guard;
+        arm.body = body;
+        arm.start = pattern.start;
+        arm.end = body.end;
+        return arm;
+    }
+
+    fn parsePattern() {
+        let t = this.cur();
+        let k = t.kind;
+        if (k == "IntLiteral") {
+            this.advance();
+            let p = PatternNode();
+            p.kind = "Int";
+            p.name = t.raw;
+            p.start = t.start;
+            p.end = this.tokEnd(t);
+            return p;
+        }
+        if (k == "FloatLiteral") {
+            this.advance();
+            let p = PatternNode();
+            p.kind = "Float";
+            p.name = t.raw;
+            p.start = t.start;
+            p.end = this.tokEnd(t);
+            return p;
+        }
+        if (k == "StringLiteral") {
+            this.advance();
+            let p = PatternNode();
+            p.kind = "Str";
+            p.name = t.raw;
+            p.start = t.start;
+            p.end = this.tokEnd(t);
+            return p;
+        }
+        if (k == "True" || k == "False") {
+            this.advance();
+            let p = PatternNode();
+            p.kind = "Bool";
+            p.name = (k == "True" ? "true" : "false");
+            p.start = t.start;
+            p.end = this.tokEnd(t);
+            return p;
+        }
+        if (k == "Null") {
+            this.advance();
+            let p = PatternNode();
+            p.kind = "Null";
+            p.start = t.start;
+            p.end = this.tokEnd(t);
+            return p;
+        }
+        if (k == "Minus") {
+            this.advance();
+            if (this.check("IntLiteral") || this.check("FloatLiteral")) {
+                let n = this.advance();
+                let p = PatternNode();
+                p.kind = (n.kind == "IntLiteral" ? "Int" : "Float");
+                p.name = "-" + n.raw;
+                p.start = t.start;
+                p.end = this.tokEnd(n);
+                return p;
+            }
+            this.report("E2009", "'-' 后需要数字字面量", t.start, len(t.raw));
+            let p = PatternNode();
+            p.kind = "_";
+            p.start = t.start;
+            p.end = this.tokEnd(t);
+            return p;
+        }
+        if (k == "Is") {
+            this.advance();
+            let ty = this.parseType();
+            let p = PatternNode();
+            p.kind = "Type";
+            p.typeName = ty;
+            p.start = t.start;
+            p.end = ty.end;
+            return p;
+        }
+        if (k == "LBracket") {
+            let lb = this.advance();
+            let p = PatternNode();
+            p.kind = "List";
+            while (!this.atEnd() && !this.check("RBracket")) {
+                let before = this.index;
+                p.args.push(this.parsePattern());
+                if (!this.matchToken("Comma")) { break; }
+                if (this.index == before) { this.advance(); }
+            }
+            let rb = this.expect("RBracket", "缺少 ']'");
+            p.start = lb.start;
+            p.end = this.tokEnd(rb);
+            return p;
+        }
+        if (k == "Identifier") {
+            let first = this.advance();
+            var name = first.raw;
+            var qualifier = null;
+            var nameEnd = this.tokEnd(first);
+            while (this.check("Dot")) {
+                this.advance();
+                let part = this.expectIdent("枚举成员名");
+                var partStart = this.cur().start;
+                var partEnd = len(this.cur().raw);
+                if (part != "") {
+                    partStart = this.tokens.get(this.index - 1).start;
+                    partEnd = len(this.tokens.get(this.index - 1).raw);
+                }
+                if (qualifier == null) { qualifier = name; }
+                else { qualifier = qualifier + "." + name; }
+                name = part;
+                nameEnd = partStart + partEnd;
+            }
+            if (name == "_" && qualifier == null) {
+                let p = PatternNode();
+                p.kind = "_";
+                p.start = first.start;
+                p.end = this.tokEnd(first);
+                return p;
+            }
+            if (this.check("LParen") && this.continues()) {
+                this.advance();
+                let p = PatternNode();
+                p.kind = "Enum";
+                p.name = name;
+                p.start = first.start;
+                if (qualifier != null) { p.name = qualifier + "." + name; }
+                while (!this.atEnd() && !this.check("RParen")) {
+                    let before = this.index;
+                    p.args.push(this.parsePattern());
+                    if (!this.matchToken("Comma")) { break; }
+                    if (this.index == before) { this.advance(); }
+                }
+                let rp = this.expect("RParen", "缺少 ')'");
+                p.end = this.tokEnd(rp);
+                return p;
+            }
+            if (qualifier != null) {
+                let p = PatternNode();
+                p.kind = "Enum";
+                p.name = qualifier + "." + name;
+                p.start = first.start;
+                p.end = nameEnd;
+                return p;
+            }
+            let p = PatternNode();
+            p.kind = "Bind";
+            p.name = name;
+            p.start = first.start;
+            p.end = this.tokEnd(first);
+            return p;
+        }
+        this.report("E2009", "此处需要匹配模式，但读到 " + k, t.start, len(t.raw));
+        if (!this.atEnd() && k != "FatArrow" && k != "RBrace") { this.advance(); }
+        let p = PatternNode();
+        p.kind = "_";
+        p.start = t.start;
+        p.end = this.tokEnd(t);
+        return p;
+    }
+}
+
+fn buildLineStarts(src) {
+    let starts = [0];
+    var i = 0;
+    while (i < len(src)) {
+        let c = ord(src.charAt(i));
+        if (c == 10) {
+            starts.push(i + 1);
+            i = i + 1;
+        } else if (c == 13) {
+            if (i + 1 < len(src) && ord(src.charAt(i + 1)) == 10) { i = i + 1; }
+            starts.push(i + 1);
+            i = i + 1;
+        } else {
+            i = i + 1;
+        }
+    }
+    return starts;
+}
+
+// 返回 { unit: BlockStmt, diags: List<Diag> }
+pub fn parse(src) {
+    let lx = lex.tokenize(src);
+    let tokens = lx.get("tokens");
+    let lexErrors = lx.get("errors");
+    let p = P(src, tokens);
+    let unit = p.parseUnit();
+    // 词法错误也进诊断（码 E1001..E1006，位置未知则报在 0）
+    for m in lexErrors {
+        p.report("E1001", m, 0, 1);
+    }
+    return {"unit": unit, "diags": p.errors};
+}
+
+// 只解析一个表达式（字符串插值里的 ${...} 用）。
+pub fn parseExpressionOnly(src) {
+    let lx = lex.tokenize(src);
+    let p = P(src, lx.get("tokens"));
+    return p.parseExpression();
+}
+
+// 在 src 的 [start, end) 区间上解析一个表达式，token 位置保持绝对偏移
+// （这样插值里的表达式在 line 表里与 C# 版一致）。
+pub fn parseExpressionRange(src, start, end) {
+    var sub = "";
+    var i = start;
+    while (i < end && i < len(src)) { sub = sub + src.charAt(i); i = i + 1; }
+    let lx = lex.tokenize(sub);
+    let toks = lx.get("tokens");
+    var j = 0;
+    while (j < len(toks)) {
+        let t = toks.get(j);
+        if (len(t.raw) > 0) { toks.set(j, lex.Token(t.kind, t.raw, t.start + start)); }
+        j = j + 1;
+    }
+    let p = P(src, toks);
+    return p.parseExpression();
+}

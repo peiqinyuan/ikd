@@ -335,6 +335,7 @@ public sealed partial class Emitter
         }
 
         var nt = (NamedTypeSyntax)syntax;
+        if (nt.Nullable) return New(TypeDesc.TypeDescKind.Any);
         switch (nt.Name)
         {
             case "Int": return New(TypeDesc.TypeDescKind.Int);

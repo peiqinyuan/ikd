@@ -46,6 +46,8 @@ public sealed class NamedTypeSyntax : TypeSyntax
     public string Name { get; set; } = "";
     public TextSpan NameSpan { get; set; }
     public List<TypeSyntax> TypeArgs { get; } = new();
+    /// <summary>后缀 ?（可空标注）。字段无运行时类型约束，解析后按 Any 处理。</summary>
+    public bool Nullable { get; set; }
 
     public override IEnumerable<SyntaxNode> Children()
     {

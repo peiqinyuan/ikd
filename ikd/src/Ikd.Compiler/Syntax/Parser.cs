@@ -1160,6 +1160,11 @@ public sealed class Parser
                 var gt = ExpectTypeClose("缺少 '>'");
                 nt.Span = new TextSpan(t.Start, gt.End - t.Start);
             }
+            if (Match(TokenKind.Question))
+            {
+                nt.Nullable = true;
+                nt.Span = new TextSpan(t.Start, Previous.End - t.Start);
+            }
             return nt;
         }
 

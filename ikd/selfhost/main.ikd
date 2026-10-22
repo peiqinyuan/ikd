@@ -1,0 +1,75 @@
+// selfhost/main.ikd — 自举编译器入口。
+// 命令：
+//   main tokens <file.ikd>   输出 token 流（kind 列表 + errors=N）
+//   main parse  <file.ikd>   输出诊断（code,line,col,len 每行一条 + errors=N）
+//   main compile <file.ikd> [out.ikdb]  编译为 IKDB 字节码
+// 不带命令参数时默认按 tokens 处理（向后兼容差分测试）。
+
+import "./lexer.ikd" as lexer;
+import "./parser.ikd" as parser;
+import "./emitter.ikd" as emitter;
+import "std.io";
+
+fn main(args) {
+    if (len(args) == 0) {
+        println("用法: main [tokens|parse|compile] <file.ikd>");
+        return 2;
+    }
+    if (args[0] == "compile") {
+        if (len(args) < 2) {
+            println("用法: main compile <file.ikd> [out.ikdb]");
+            return 2;
+        }
+        let src = io.readText(args[1]);
+        let outPath = if (len(args) >= 3) { args[2] } else { args[1] + ".ikdb" };
+        let result = emitter.compileToFile(src, args[1], outPath);
+        if (result.get("ok")) {
+            println("编译成功: " + outPath);
+            return 0;
+        } else {
+            println("编译失败:");
+            for err in result.get("diags") {
+                println(err);
+            }
+            return 1;
+        }
+    }
+    if (args[0] == "exe") {
+        if (len(args) < 4) {
+            println("用法: main exe <file.ikd> <out.exe> <host.exe>");
+            return 2;
+        }
+        let src2 = io.readText(args[1]);
+        let result2 = emitter.compileToExe(src2, args[1], args[2], args[3]);
+        if (result2.get("ok")) {
+            println("已生成 " + args[2]);
+            return 0;
+        } else {
+            println("编译失败:");
+            for err2 in result2.get("diags") {
+                println(err2);
+            }
+            return 1;
+        }
+    }
+    if (args[0] == "parse") {
+        if (len(args) < 2) {
+            println("用法: main parse <file.ikd>");
+            return 2;
+        }
+        let src = io.readText(args[1]);
+        let r = parser.parse(src);
+        for d in r.get("diags") {
+            println(d.code + "," + toStr(d.line) + "," + toStr(d.col) + "," + toStr(d.len));
+        }
+        println("errors=" + toStr(len(r.get("diags"))));
+        return 0;
+    }
+    var file = args[0];
+    if (file == "tokens" && len(args) >= 2) { file = args[1]; }
+    let src = io.readText(file);
+    let r = lexer.tokenize(src);
+    println(r.get("tokens").map(|t| t.kind).join(","));
+    println("errors=" + toStr(len(r.get("errors"))));
+    return 0;
+}
