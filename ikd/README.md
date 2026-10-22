@@ -55,10 +55,12 @@ fn main(args) {
 
 | 命令 | 作用 |
 |---|---|
-| `ikd run <file.ikd> [-- args...]` | 编译并运行 |
+| `ikd run <file.ikd\|file.ikdb> [-- args...]` | 编译并运行，或直接运行镜像 |
 | `ikd build <file.ikd> [-o out.exe]` | 生成独立可执行文件 |
+| `ikd build <file.ikd> -o out.ikdb` | 只生成程序镜像（可再 `run` / 打包成 exe） |
+| `ikd build <file.ikdb> -o out.exe` | 把已有镜像打包成可执行文件 |
 | `ikd check <file.ikd>` | 只检查，不运行 |
-| `ikd disasm <file.ikd>` | 反汇编字节码 |
+| `ikd disasm <file.ikd\|file.ikdb>` | 反汇编字节码 |
 | `ikd new <dir>` | 生成示例项目 |
 | `ikd repl` | 交互式求值 |
 | `ikd version` | 版本号 |
@@ -87,16 +89,23 @@ dotnet publish src\Ikd.Cli\Ikd.Cli.csproj -c Release -r win-x64 --self-contained
 - [语言规范](docs/language.md)
 - [错误码](docs/errors.md)
 - [字节码](docs/bytecode.md)
+- [自举](docs/selfhost.md)
 
 ## 项目结构
 
 ```text
 ikd/
-  src/Ikd.Compiler   词法 / 语法 / 代码生成
+  src/Ikd.Compiler   词法 / 语法 / 代码生成（C# 宿主实现）
   src/Ikd.Runtime    虚拟机 / 对象模型 / 标准库
   src/Ikd.Cli        命令行，发布为 ikd.exe
   tests/Ikd.Tests    自写测试框架
   examples/          示例程序
+  selfhost/          ikd 版编译器（自举：lexer / parser / emitter / main）
+  docs/              语言规范、错误码、字节码、自举
 ```
+
+自举编译器可以编译它自己：先由 C# 编译器生成 stage1，再由 stage1 生成 stage2，
+两者镜像逐字节相同（见 [docs/selfhost.md](docs/selfhost.md)，验收入口
+`selfhost/verify.ps1`）。
 
 无第三方 NuGet 依赖。

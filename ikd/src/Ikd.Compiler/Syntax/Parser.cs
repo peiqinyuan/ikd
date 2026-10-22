@@ -69,6 +69,24 @@ public sealed class Parser
         return Current;
     }
 
+    /// <summary>
+    /// 类型上下文里的 '>'：词法器把 '>>' 合成一个 Shr，这里拆成两个 '>'，
+    /// 让 Map&lt;Str, List&lt;Int&gt;&gt; 这类嵌套泛型能正常闭合。
+    /// </summary>
+    private Token ExpectTypeClose(string message = "缺少 '>'")
+    {
+        if (Check(TokenKind.Shr))
+        {
+            var tok = Current;
+            _tokens[_index] = new Token(TokenKind.Gt, tok.Start + 1, 1);
+            return new Token(TokenKind.Gt, tok.Start, 1);
+        }
+        if (Check(TokenKind.Gt)) return Advance();
+        _bag.Report(ErrorCode.ExpectedToken, CurrentSpan,
+            $"{message}，但读到 {Current.Kind.Display()}");
+        return Current;
+    }
+
     private string ExpectIdentifier(string what)
     {
         if (Check(TokenKind.Identifier))
@@ -150,6 +168,27 @@ public sealed class Parser
 
     public Statement? ParseStatement()
     {
+        // label: stmt
+        if (Current.Kind == TokenKind.Identifier && Peek().Kind == TokenKind.Colon)
+        {
+            var labelTok = Advance();
+            Advance(); // ':'
+            var inner = ParseStatement();
+            if (inner is null)
+            {
+                _bag.Report(ErrorCode.ExpectedStatement, labelTok.Span,
+                    $"标签 '{labelTok.Value}' 后需要一个语句");
+                return null;
+            }
+            return new LabeledStmt
+            {
+                Label = (string?)labelTok.Value ?? "",
+                LabelSpan = labelTok.Span,
+                Body = inner,
+                Span = new TextSpan(labelTok.Start, inner.Span.End - labelTok.Start),
+            };
+        }
+
         switch (Current.Kind)
         {
             case TokenKind.Semicolon:
@@ -159,6 +198,8 @@ public sealed class Parser
                 return ParseImport();
             case TokenKind.Class:
                 return ParseClass(new MemberModifiers());
+            case TokenKind.Struct:
+                return ParseStruct(new MemberModifiers());
             case TokenKind.Interface:
                 return ParseInterface(new MemberModifiers());
             case TokenKind.Enum:
@@ -173,18 +214,20 @@ public sealed class Parser
                 return ParseIf();
             case TokenKind.While:
                 return ParseWhile();
+            case TokenKind.Do:
+                return ParseDoWhile();
             case TokenKind.For:
                 return ParseFor();
             case TokenKind.Loop:
                 return ParseLoop();
+            case TokenKind.Switch:
+                return ParseSwitch();
             case TokenKind.Return:
                 return ParseReturn();
             case TokenKind.Break:
-                Advance();
-                return new BreakStmt { Span = Previous.Span };
+                return ParseBreakOrContinue(isBreak: true);
             case TokenKind.Continue:
-                Advance();
-                return new ContinueStmt { Span = Previous.Span };
+                return ParseBreakOrContinue(isBreak: false);
             case TokenKind.Try:
                 return ParseTry();
             case TokenKind.Throw:
@@ -222,6 +265,11 @@ public sealed class Parser
                 if (mods.IsVirtual || mods.IsOverride)
                     _bag.Report(ErrorCode.MisplacedKeyword, mods.Span, "'virtual' / 'override' 只能修饰类方法");
                 return ParseClass(mods);
+            case TokenKind.Struct:
+                if (mods.IsVirtual || mods.IsOverride || mods.IsAbstract || mods.IsStatic)
+                    _bag.Report(ErrorCode.MisplacedKeyword, mods.Span,
+                        "struct 只能使用 'pub' 修饰");
+                return ParseStruct(mods);
             case TokenKind.Interface:
                 if (mods.IsVirtual || mods.IsOverride || mods.IsAbstract)
                     _bag.Report(ErrorCode.MisplacedKeyword, mods.Span,
@@ -421,6 +469,168 @@ public sealed class Parser
         return new LoopStmt { Body = body, Span = new TextSpan(kw.Start, body.Span.End - kw.Start) };
     }
 
+    private Statement ParseDoWhile()
+    {
+        var kw = Advance();
+        var body = ParseBlock("do");
+        Expect(TokenKind.While, "do 块之后需要 'while'", "例如 do { ... } while (cond)");
+        Expect(TokenKind.LParen, "'while' 后需要 '('");
+        var cond = ParseExpression();
+        var rp = Expect(TokenKind.RParen, "缺少 ')'");
+        Match(TokenKind.Semicolon);
+        return new DoWhileStmt
+        {
+            Body = body,
+            Cond = cond,
+            KeywordSpan = kw.Span,
+            Span = new TextSpan(kw.Start, rp.End - kw.Start),
+        };
+    }
+
+    private Statement ParseSwitch()
+    {
+        var kw = Advance();
+        Expect(TokenKind.LParen, "'switch' 后需要 '('");
+        var subject = ParseExpression();
+        Expect(TokenKind.RParen, "缺少 ')'");
+        var sw = new SwitchStmt { Subject = subject, KeywordSpan = kw.Span };
+        if (!Check(TokenKind.LBrace))
+        {
+            _bag.Report(ErrorCode.ExpectedBlock, CurrentSpan, "'switch' 需要 '{'");
+            sw.Span = new TextSpan(kw.Start, subject.Span.End - kw.Start);
+            return sw;
+        }
+        Advance(); // '{'
+
+        while (!AtEnd && !Check(TokenKind.RBrace))
+        {
+            if (Match(TokenKind.Semicolon)) continue;
+
+            if (Check(TokenKind.Case))
+            {
+                var c = Advance();
+                var value = ParseExpression();
+                var body = ParseBlock("case");
+                sw.Cases.Add(new SwitchCase
+                {
+                    Value = value,
+                    Body = body,
+                    CaseSpan = c.Span,
+                    Span = new TextSpan(c.Start, body.Span.End - c.Start),
+                });
+                continue;
+            }
+            if (Check(TokenKind.Default))
+            {
+                var d = Advance();
+                if (sw.Default is not null)
+                    _bag.Report(ErrorCode.DuplicateDefinition, d.Span, "switch 已经有 default 分支");
+                var body = ParseBlock("default");
+                if (sw.Default is null) sw.Default = body;
+                continue;
+            }
+
+            _bag.Report(ErrorCode.ExpectedStatement, CurrentSpan,
+                "switch 里只能是 'case 值 { ... }' 或 'default { ... }'");
+            Advance();
+        }
+        var rb = Expect(TokenKind.RBrace, "缺少 '}'");
+        sw.Span = new TextSpan(kw.Start, rb.End - kw.Start);
+        return sw;
+    }
+
+    private Statement ParseBreakOrContinue(bool isBreak)
+    {
+        var kw = Advance();
+        string? label = null;
+        int end = kw.End;
+        if (Check(TokenKind.Identifier))
+        {
+            var t = Advance();
+            label = (string?)t.Value;
+            end = t.End;
+        }
+        var span = new TextSpan(kw.Start, end - kw.Start);
+        return isBreak
+            ? new BreakStmt { Label = label, Span = span }
+            : new ContinueStmt { Label = label, Span = span };
+    }
+
+    private Statement ParseStruct(MemberModifiers mods)
+    {
+        var kw = Advance();
+        string name = ExpectIdentifier("结构体名");
+        var nameSpan = name == "" ? kw.Span : Previous.Span;
+        var decl = new ClassDecl
+        {
+            Name = name,
+            NameSpan = nameSpan,
+            Mods = mods,
+            IsStruct = true,
+        };
+
+        if (!Check(TokenKind.LBrace))
+        {
+            _bag.Report(ErrorCode.ExpectedBlock, CurrentSpan, "struct 定义需要 '{'");
+            decl.Span = new TextSpan(kw.Start, nameSpan.End - kw.Start);
+            return decl;
+        }
+        Advance(); // '{'
+
+        while (!AtEnd && !Check(TokenKind.RBrace))
+        {
+            int before = _index;
+            if (Match(TokenKind.Semicolon)) continue;
+            if (Check(TokenKind.Comma)) { Advance(); continue; }
+
+            if (Check(TokenKind.Fn))
+            {
+                _bag.Report(ErrorCode.MisplacedKeyword, CurrentSpan,
+                    "struct 只能声明字段，不能声明方法");
+                ParseMethod(new MemberModifiers(), isCtor: false);
+                continue;
+            }
+            if (Current.Kind == TokenKind.Identifier && Current.Value as string == "init" &&
+                Peek().Kind == TokenKind.LParen)
+            {
+                _bag.Report(ErrorCode.MisplacedKeyword, CurrentSpan,
+                    "struct 不支持 init，构造参数就是字段");
+                ParseMethod(new MemberModifiers(), isCtor: true);
+                continue;
+            }
+
+            string fname = ExpectIdentifier("字段名");
+            var fspan = fname == "" ? CurrentSpan : Previous.Span;
+            TypeSyntax? type = null;
+            if (Match(TokenKind.Colon)) type = ParseType();
+            else
+                _bag.Report(ErrorCode.ExpectedType, fspan, "struct 字段需要类型，例如 x: Int");
+
+            if (Match(TokenKind.Assign))
+            {
+                _bag.Report(ErrorCode.MisplacedKeyword, fspan,
+                    "struct 字段不能有默认值", "struct 是不可变记录，构造时按声明顺序传参");
+                ParseExpression();
+            }
+
+            decl.Members.Add(new FieldDecl
+            {
+                Mods = new MemberModifiers(),
+                Kind = VarDeclKind.Let,
+                Name = fname,
+                NameSpan = fspan,
+                Type = type,
+                Value = null,
+                Span = new TextSpan(fspan.Start, (type?.Span.End ?? fspan.End) - fspan.Start),
+            });
+            Match(TokenKind.Semicolon);
+            if (_index == before) Advance();   // 保证循环前进
+        }
+        var rb = Expect(TokenKind.RBrace, "缺少 '}'");
+        decl.Span = new TextSpan(kw.Start, rb.End - kw.Start);
+        return decl;
+    }
+
     private Statement ParseReturn()
     {
         var kw = Advance();
@@ -591,7 +801,7 @@ public sealed class Parser
             var span = n == "" ? CurrentSpan : Previous.Span;
             list.Add(new TypeParamSyntax { Name = n, NameSpan = span, Span = span });
         } while (Match(TokenKind.Comma));
-        Expect(TokenKind.Gt, "泛型参数列表缺少 '>'");
+        ExpectTypeClose("泛型参数列表缺少 '>'");
         return list;
     }
 
@@ -947,7 +1157,7 @@ public sealed class Parser
                 {
                     nt.TypeArgs.Add(ParseType());
                 } while (Match(TokenKind.Comma));
-                var gt = Expect(TokenKind.Gt, "缺少 '>'");
+                var gt = ExpectTypeClose("缺少 '>'");
                 nt.Span = new TextSpan(t.Start, gt.End - t.Start);
             }
             return nt;
@@ -968,7 +1178,9 @@ public sealed class Parser
         var target = ParseTernary();
         var k = Current.Kind;
         if (k is TokenKind.Assign or TokenKind.PlusEq or TokenKind.MinusEq or
-            TokenKind.StarEq or TokenKind.SlashEq or TokenKind.PercentEq)
+            TokenKind.StarEq or TokenKind.SlashEq or TokenKind.PercentEq or
+            TokenKind.AmpEq or TokenKind.PipeEq or TokenKind.CaretEq or
+            TokenKind.ShlEq or TokenKind.ShrEq)
         {
             if (!ContinuesExpression()) return target;
             var op = Advance();
@@ -1039,14 +1251,63 @@ public sealed class Parser
 
     private Expression ParseAnd()
     {
-        var left = ParseEquality();
+        var left = ParseBitOr();
         while (CheckAny(TokenKind.AmpAmp, TokenKind.And) && ContinuesExpression())
+        {
+            var op = Advance();
+            var right = ParseBitOr();
+            left = new BinaryExpr
+            {
+                Left = left, Op = TokenKind.AmpAmp, OpSpan = op.Span, Right = right,
+                Span = new TextSpan(left.Span.Start, right.Span.End - left.Span.Start),
+            };
+        }
+        return left;
+    }
+
+    // 位运算优先级（由低到高）：| ^ & ，与 C 一致
+    private Expression ParseBitOr()
+    {
+        var left = ParseBitXor();
+        while (Check(TokenKind.Pipe) && ContinuesExpression())
+        {
+            var op = Advance();
+            var right = ParseBitXor();
+            left = new BinaryExpr
+            {
+                Left = left, Op = TokenKind.Pipe, OpSpan = op.Span, Right = right,
+                Span = new TextSpan(left.Span.Start, right.Span.End - left.Span.Start),
+            };
+        }
+        return left;
+    }
+
+    private Expression ParseBitXor()
+    {
+        var left = ParseBitAnd();
+        while (Check(TokenKind.Caret) && ContinuesExpression())
+        {
+            var op = Advance();
+            var right = ParseBitAnd();
+            left = new BinaryExpr
+            {
+                Left = left, Op = TokenKind.Caret, OpSpan = op.Span, Right = right,
+                Span = new TextSpan(left.Span.Start, right.Span.End - left.Span.Start),
+            };
+        }
+        return left;
+    }
+
+    private Expression ParseBitAnd()
+    {
+        var left = ParseEquality();
+        while (Check(TokenKind.Amp) && ContinuesExpression())
         {
             var op = Advance();
             var right = ParseEquality();
             left = new BinaryExpr
             {
-                Left = left, Op = TokenKind.AmpAmp, OpSpan = op.Span, Right = right,
+                Left = left, Op = TokenKind.Amp, OpSpan = op.Span, Right = right,
                 Span = new TextSpan(left.Span.Start, right.Span.End - left.Span.Start),
             };
         }
@@ -1071,7 +1332,7 @@ public sealed class Parser
 
     private Expression ParseRelational()
     {
-        var left = ParseAdditive();
+        var left = ParseShift();
         while (true)
         {
             var k = Current.Kind;
@@ -1100,13 +1361,29 @@ public sealed class Parser
             }
             else
             {
-                var right = ParseAdditive();
+                var right = ParseShift();
                 left = new BinaryExpr
                 {
                     Left = left, Op = op.Kind, OpSpan = op.Span, Right = right,
                     Span = new TextSpan(left.Span.Start, right.Span.End - left.Span.Start),
                 };
             }
+        }
+        return left;
+    }
+
+    private Expression ParseShift()
+    {
+        var left = ParseAdditive();
+        while (CheckAny(TokenKind.Shl, TokenKind.Shr) && ContinuesExpression())
+        {
+            var op = Advance();
+            var right = ParseAdditive();
+            left = new BinaryExpr
+            {
+                Left = left, Op = op.Kind, OpSpan = op.Span, Right = right,
+                Span = new TextSpan(left.Span.Start, right.Span.End - left.Span.Start),
+            };
         }
         return left;
     }
@@ -1145,7 +1422,7 @@ public sealed class Parser
 
     private Expression ParseUnary()
     {
-        if (CheckAny(TokenKind.Minus, TokenKind.Bang, TokenKind.Not))
+        if (CheckAny(TokenKind.Minus, TokenKind.Bang, TokenKind.Not, TokenKind.Tilde))
         {
             var op = Advance();
             var operand = ParseUnary();

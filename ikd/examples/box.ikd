@@ -1,0 +1,49 @@
+fn main(args) {
+    // 1. 创建 Box：容量 = 2*2*2 = 8 字节
+    let b = Box(2, 2, 2);
+    println(typeOf(b));
+    println(toStr(b.capacity()));
+
+    // 2. put：Int 占 8 字节 → 放一个后满
+    b.put(42);
+    println(toStr(b.used()) + " " + toStr(b.free()) + " " + toStr(b.isFull()));
+
+    // 3. 放满后再放 → OverflowError
+    try { b.put(1); println("没抛"); }
+    catch e { println(toStr(e)); }
+
+    // 4. 读回
+    println(toStr(b.get(0)));
+    println(toStr(b[0]));
+    b[0] = 100;
+    println(toStr(b[0]));
+
+    // 5. 遍历 / len
+    let c = Box(1, 3, 1);   // 容量 3 字节 → 3 个 Bool（每个 1 字节）
+    c.put(true); c.put(false); c.put(true);
+    var sum = 0;
+    for x in c { sum += x ? 1 : 0; }
+    println(toStr(len(c)) + " " + toStr(sum));
+
+    // 6. remove 释放空间
+    c.removeAt(1);
+    println(toStr(c.free()));
+
+    // 7. Hash_ENCRYPTION
+    let h1 = c.Hash_ENCRYPTION();
+    let h2 = c.Hash_ENCRYPTION();
+    let h3 = c.Hash_ENCRYPTION("MD5");
+    let h4 = c.Hash_ENCRYPTION("SHA512");
+    println(toStr(len(h1)) + " " + toStr(len(h3)) + " " + toStr(len(h4)));
+    println(toStr(h1 == h2) + " " + toStr(h1 != h3));
+
+    // 8. is Box 与 dims
+    println(toStr(b is Box));
+    println(toStr(b.dims()));
+
+    // 9. map / contains / indexOf
+    println(toStr(c.contains(true)) + " " + toStr(c.indexOf(true)));
+    println(toStr(c.map(|x| x ? 10 : 20)));
+
+    return 0;
+}

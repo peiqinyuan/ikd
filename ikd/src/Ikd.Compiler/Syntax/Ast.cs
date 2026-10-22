@@ -276,6 +276,13 @@ public sealed class WhileStmt : Statement
     public BlockStmt Body { get; set; } = null!;
 }
 
+public sealed class DoWhileStmt : Statement
+{
+    public Expression Cond { get; set; } = null!;
+    public BlockStmt Body { get; set; } = null!;
+    public TextSpan KeywordSpan { get; set; }
+}
+
 public sealed class ForStmt : Statement
 {
     public string Name { get; set; } = "";
@@ -290,8 +297,39 @@ public sealed class LoopStmt : Statement
     public BlockStmt Body { get; set; } = null!;
 }
 
-public sealed class BreakStmt : Statement { }
-public sealed class ContinueStmt : Statement { }
+/// <summary>switch 语句：按值匹配，命中即执行并隐式结束（无贯穿）。</summary>
+public sealed class SwitchStmt : Statement
+{
+    public Expression Subject { get; set; } = null!;
+    public List<SwitchCase> Cases { get; } = new();
+    public BlockStmt? Default { get; set; }
+    public TextSpan KeywordSpan { get; set; }
+}
+
+public sealed class SwitchCase : SyntaxNode
+{
+    public Expression Value { get; set; } = null!;
+    public BlockStmt Body { get; set; } = null!;
+    public TextSpan CaseSpan { get; set; }
+}
+
+/// <summary>带标签的语句：label: while / for / loop / do / switch。</summary>
+public sealed class LabeledStmt : Statement
+{
+    public string Label { get; set; } = "";
+    public TextSpan LabelSpan { get; set; }
+    public Statement Body { get; set; } = null!;
+}
+
+public sealed class BreakStmt : Statement
+{
+    public string? Label { get; set; }
+}
+
+public sealed class ContinueStmt : Statement
+{
+    public string? Label { get; set; }
+}
 
 public sealed class ReturnStmt : Statement
 {
@@ -407,6 +445,8 @@ public sealed class ClassDecl : Statement
     public List<TypeSyntax> Interfaces { get; } = new();
     public List<ClassMember> Members { get; } = new();
     public MemberModifiers Mods { get; set; } = new();
+    /// <summary>struct：不可变记录（字段只读、按位置构造、结构化判等）。</summary>
+    public bool IsStruct { get; set; }
 }
 
 public sealed class InterfaceDecl : Statement

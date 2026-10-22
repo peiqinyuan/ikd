@@ -71,6 +71,7 @@ public struct Value
         IkdNamespace ns => "module " + ns.Name,
         IkdBoundMethod b => "fn " + b.Name,
         Cell c => c.Value.ToString()!,
+        IkdBox bx => BoxToString(bx),
         _ => o.ToString() ?? "null",
     };
 
@@ -95,6 +96,13 @@ public struct Value
         var parts = new string[e.Payload.Length];
         for (int i = 0; i < parts.Length; i++) parts[i] = e.Payload[i].ToDisplayString();
         return e.EnumName + "." + e.CaseName + "(" + string.Join(", ", parts) + ")";
+    }
+
+    private static string BoxToString(IkdBox b)
+    {
+        var parts = new string[b.Items.Count];
+        for (int i = 0; i < parts.Length; i++) parts[i] = b.Items[i].ToDisplayString();
+        return "Box(" + b.Length + "x" + b.Width + "x" + b.Height + ", " + b.Used + "/" + b.Capacity + " 字节, [" + string.Join(", ", parts) + "])";
     }
 
     private static string KeyToString(object k) => k switch

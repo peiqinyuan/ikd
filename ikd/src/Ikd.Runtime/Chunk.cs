@@ -86,6 +86,17 @@ public enum Op : byte
     // 创建闭包：u32 funcIdx, u8 upvalCount, 每个 upval 为 u8 flags + u16 index
     // flags: bit0=IsLocal(取当前帧局部槽), bit1=IsGlobal(取模块全局), 否则取父闭包 upvalue
     Closure,
+
+    // 位运算（追加在末尾，不影响既有编号）
+    BAnd,
+    BOr,
+    BXor,
+    Shl,
+    Shr,
+    BNot,
+
+    // struct 构造：u32 nameIdx；pop value、pop recv → push value（绕过字段只读）
+    InitField,
 }
 
 /// <summary>闭包捕获来源。</summary>
@@ -118,7 +129,7 @@ public sealed class TypeDesc
     public enum TypeDescKind : byte
     {
         Int, Float, Str, Bool, Null, Void, Any, Error,
-        Class, Interface, Enum, List, Map, Fn, TypeParam,
+        Class, Interface, Enum, List, Map, Fn, TypeParam, Box, Ptr,
     }
 
     public override string ToString() => Kind switch
@@ -129,6 +140,7 @@ public sealed class TypeDesc
         TypeDescKind.List => "List<" + (Args.Length > 0 ? Args[0] : "?") + ">",
         TypeDescKind.Map => "Map<...>",
         TypeDescKind.Fn => "fn",
+        TypeDescKind.Ptr => "Ptr<" + (Args.Length > 0 ? Args[0] : "?") + ">",
         _ => Kind.ToString(),
     };
 }
@@ -150,6 +162,7 @@ public sealed class ClassImage
     public string[] FieldNames = Array.Empty<string>();
     public int FieldCount;
     public bool IsAbstract;
+    public bool IsStruct;
     /// <summary>(方法名, 在模块 Functions 中的下标)</summary>
     public (string Name, int FuncIndex)[] Methods = Array.Empty<(string, int)>();
     public (string Name, int FuncIndex)[] StaticMethods = Array.Empty<(string, int)>();

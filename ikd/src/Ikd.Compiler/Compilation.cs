@@ -1,3 +1,4 @@
+using System.Text;
 using Ikd.Compiler.Diagnostics;
 using Ikd.Compiler.Emit;
 using Ikd.Compiler.Syntax;
@@ -90,12 +91,17 @@ public static class Compilation
             {
                 source = SourceText.FromFile(name);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or DecoderFallbackException)
             {
                 bag.SetSource(fromSource ?? SourceText.From("", name));
-                bag.Report(ErrorCode.FileNotFound,
+                bool badEncoding = ex is DecoderFallbackException;
+                bag.Report(badEncoding ? ErrorCode.InvalidSourceEncoding : ErrorCode.FileNotFound,
                     fromSource is not null ? importSpan : TextSpan.Empty,
-                    $"无法读取模块 '{Short(name)}': {ex.Message}");
+                    badEncoding
+                        ? $"源文件不是合法的 UTF-8：'{Short(name)}'"
+                        : $"无法读取模块 '{Short(name)}': {ex.Message}",
+                    badEncoding ? "请把源文件转成 UTF-8（可带 BOM）" : null);
                 chain.RemoveAt(chain.Count - 1);
                 onPath.Remove(name);
                 return;
@@ -161,7 +167,7 @@ public static class Compilation
             Modules = modules.ToArray(),
             Interfaces = state.InterfaceList.ToArray(),
             NativeNames = state.NativeNames.ToArray(),
-            Version = 1,
+            Version = 2,
         };
         return new CompilationResult { Image = image, Diagnostics = bag };
     }

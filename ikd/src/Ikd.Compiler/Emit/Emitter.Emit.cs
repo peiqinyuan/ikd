@@ -32,11 +32,20 @@ public sealed partial class Emitter
             case WhileStmt w:
                 EmitWhile(w);
                 break;
+            case DoWhileStmt d:
+                EmitDoWhile(d);
+                break;
             case ForStmt f:
                 EmitFor(f);
                 break;
             case LoopStmt l:
                 EmitLoop(l);
+                break;
+            case SwitchStmt sw:
+                EmitSwitch(sw);
+                break;
+            case LabeledStmt lab:
+                EmitLabeled(lab);
                 break;
             case BreakStmt:
                 EmitJumpCtrl(stmt, isBreak: true);
@@ -98,7 +107,8 @@ public sealed partial class Emitter
         foreach (var s in block.Statements)
             if (s is VarDeclStmt vd)
             {
-                var sym = DeclareLocal(vd.Name, vd.Kind == VarDeclKind.Const, vd.NameSpan);
+                var sym = DeclareLocal(vd.Name, vd.Kind == VarDeclKind.Const, vd.NameSpan,
+                    isLet: vd.Kind == VarDeclKind.Let);
                 Push(Op.Null);
                 PopU16(Op.DefLocalCell, sym.Index);
             }
@@ -115,9 +125,22 @@ public sealed partial class Emitter
             }
 
         // 3) 其余语句按文本顺序发射
+        bool flowEnded = false;
+        bool unreachableReported = false;
         foreach (var s in block.Statements)
-            if (s is not FnDecl)
-                EmitStatement(s);
+        {
+            if (s is FnDecl) continue;
+            if (flowEnded && !unreachableReported)
+            {
+                _bag.Report(DiagnosticSeverity.Warning, ErrorCode.UnreachableCode, s.Span,
+                    "这行代码永远不会执行",
+                    "前面的代码已经无条件离开（return / throw / break / continue，或 if/else 两条分支都离开）");
+                unreachableReported = true;
+            }
+            EmitStatement(s);
+            if (StmtAlwaysExits(s) || s is BreakStmt or ContinueStmt)
+                flowEnded = true;
+        }
     }
 
     private void EmitLocalFnDecl(FnDecl f)
@@ -179,7 +202,8 @@ public sealed partial class Emitter
         if (IsAtModuleLevel())
         {
             if (!_globals.TryGetValue(v.Name, out int g))
-                g = DeclareGlobal(v.Name, v.Kind == VarDeclKind.Const, v.NameSpan).Index;
+                g = DeclareGlobal(v.Name, v.Kind == VarDeclKind.Const, v.NameSpan,
+                    isLet: v.Kind == VarDeclKind.Let).Index;
             if (v.Value is not null) EmitExpression(v.Value);
             else Push(Op.Null);
             PopU32(Op.DefGlobalCell, g);
@@ -191,7 +215,8 @@ public sealed partial class Emitter
                 sym = existing;
             else
             {
-                sym = DeclareLocal(v.Name, v.Kind == VarDeclKind.Const, v.NameSpan);
+                sym = DeclareLocal(v.Name, v.Kind == VarDeclKind.Const, v.NameSpan,
+                    isLet: v.Kind == VarDeclKind.Let);
                 Push(Op.Null);
                 PopU16(Op.DefLocalCell, sym.Index);
             }
@@ -230,14 +255,14 @@ public sealed partial class Emitter
         }
     }
 
-    private void EmitWhile(WhileStmt s)
+    private void EmitWhile(WhileStmt s, string? label = null)
     {
         int X = _ctx!.Depth;
         int top = _ctx.Code.Count;
         EmitExpression(s.Cond);
         int exit = EmitJump(Op.JumpIfFalse);
         D(-1);
-        var loop = new LoopCtx { ContinueTarget = top, TryDepth = _ctx.Tries.Count };
+        var loop = new LoopCtx { ContinueTarget = top, TryDepth = _ctx.Tries.Count, Label = label };
         _ctx.Loops.Add(loop);
         EmitBlockStatements(s.Body);
         int back = EmitJump(Op.Jump);
@@ -249,11 +274,11 @@ public sealed partial class Emitter
         _ctx.Loops.RemoveAt(_ctx.Loops.Count - 1);
     }
 
-    private void EmitLoop(LoopStmt s)
+    private void EmitLoop(LoopStmt s, string? label = null)
     {
         int X = _ctx!.Depth;
         int top = _ctx.Code.Count;
-        var loop = new LoopCtx { ContinueTarget = top, TryDepth = _ctx.Tries.Count };
+        var loop = new LoopCtx { ContinueTarget = top, TryDepth = _ctx.Tries.Count, Label = label };
         _ctx.Loops.Add(loop);
         EmitBlockStatements(s.Body);
         int back = EmitJump(Op.Jump);
@@ -264,7 +289,7 @@ public sealed partial class Emitter
         _ctx.Loops.RemoveAt(_ctx.Loops.Count - 1);
     }
 
-    private void EmitFor(ForStmt s)
+    private void EmitFor(ForStmt s, string? label = null)
     {
         int X = _ctx!.Depth;
         if (s.Type is not null) ResolveTypeDesc(s.Type);
@@ -284,7 +309,7 @@ public sealed partial class Emitter
         PopU16(Op.DefLocalCell, sym.Index);  // X+1  值 → Cell（迭代器副本仍在）
         Pop(Op.Pop);                         // X    丢弃迭代器副本
 
-        var loop = new LoopCtx { ContinueTarget = top, TryDepth = _ctx.Tries.Count };
+        var loop = new LoopCtx { ContinueTarget = top, TryDepth = _ctx.Tries.Count, Label = label };
         _ctx.Loops.Add(loop);
         EmitBlockStatements(s.Body);         // X
         PopScope();
@@ -300,24 +325,148 @@ public sealed partial class Emitter
 
     private void EmitJumpCtrl(Statement s, bool isBreak)
     {
+        string? label = s switch
+        {
+            BreakStmt b => b.Label,
+            ContinueStmt c => c.Label,
+            _ => null,
+        };
         int X = _ctx!.Depth;
-        if (_ctx.Loops.Count == 0)
+
+        LoopCtx? target = null;
+        if (label is null)
+        {
+            if (isBreak)
+            {
+                if (_ctx.Loops.Count > 0) target = _ctx.Loops[^1];
+            }
+            else
+            {
+                // continue 跳过 switch，找最近的真实循环
+                for (int i = _ctx.Loops.Count - 1; i >= 0; i--)
+                    if (!_ctx.Loops[i].IsSwitch) { target = _ctx.Loops[i]; break; }
+            }
+        }
+        else
+        {
+            for (int i = _ctx.Loops.Count - 1; i >= 0; i--)
+                if (_ctx.Loops[i].Label == label) { target = _ctx.Loops[i]; break; }
+            if (target is null)
+            {
+                _bag.Report(isBreak ? ErrorCode.BreakOutsideLoop : ErrorCode.ContinueOutsideLoop,
+                    s.Span, $"找不到标签 '{label}'");
+                return;
+            }
+            if (!isBreak && target.IsSwitch)
+            {
+                _bag.Report(ErrorCode.ContinueOutsideLoop, s.Span,
+                    $"continue 不能指向 switch 标签 '{label}'");
+                return;
+            }
+        }
+
+        if (target is null)
         {
             _bag.Report(isBreak ? ErrorCode.BreakOutsideLoop : ErrorCode.ContinueOutsideLoop,
-                s.Span, isBreak ? "break 只能用在循环里" : "continue 只能用在循环里");
+                s.Span, isBreak ? "break 只能用在循环或 switch 里" : "continue 只能用在循环里");
             return;
         }
-        var loop = _ctx.Loops[^1];
-        EmitStackCleanup(loop.TryDepth, X);
+
+        EmitStackCleanup(target.TryDepth, X);
         int j = EmitJump(Op.Jump);
-        if (isBreak) loop.BreakJumps.Add(j);
-        else loop.ContinueJumps.Add(j);
+        if (isBreak) target.BreakJumps.Add(j);
+        else target.ContinueJumps.Add(j);
         SetDepth(X);
+    }
+
+    private void EmitDoWhile(DoWhileStmt s, string? label = null)
+    {
+        int X = _ctx!.Depth;
+        int top = _ctx.Code.Count;
+        var loop = new LoopCtx { ContinueTarget = top, TryDepth = _ctx.Tries.Count, Label = label };
+        _ctx.Loops.Add(loop);
+        EmitBlockStatements(s.Body);
+
+        int condStart = _ctx.Code.Count;
+        loop.ContinueTarget = condStart;
+        MarkLine(s);
+        EmitExpression(s.Cond);
+        int exit = EmitJump(Op.JumpIfFalse);
+        D(-1);
+        int back = EmitJump(Op.Jump);
+        PatchTo(back, top);
+        Patch(exit);
+        SetDepth(X);
+        foreach (var b in loop.BreakJumps) PatchTo(b, _ctx.Code.Count);
+        foreach (var c in loop.ContinueJumps) PatchTo(c, condStart);
+        _ctx.Loops.RemoveAt(_ctx.Loops.Count - 1);
+    }
+
+    private void EmitSwitch(SwitchStmt s, string? label = null)
+    {
+        int X = _ctx!.Depth;
+        EmitExpression(s.Subject);
+        int subj = NewTemp();
+        PopU16(Op.DefLocal, subj);
+
+        var ctx = new LoopCtx
+        {
+            ContinueTarget = -1,
+            TryDepth = _ctx.Tries.Count,
+            Label = label,
+            IsSwitch = true,
+        };
+        _ctx.Loops.Add(ctx);
+
+        var endJumps = new List<int>();
+        foreach (var c in s.Cases)
+        {
+            PushU16(Op.LoadLocal, subj);
+            EmitExpression(c.Value);
+            Keep(Op.Eq);
+            D(-1);
+            int next = EmitJump(Op.JumpIfFalse);
+            D(-1);
+            EmitBlockStatements(c.Body);
+            endJumps.Add(EmitJump(Op.Jump));
+            Patch(next);
+            SetDepth(X);
+        }
+
+        if (s.Default is not null)
+            EmitBlockStatements(s.Default);
+
+        int end = _ctx.Code.Count;
+        foreach (var j in endJumps) PatchTo(j, end);
+        foreach (var b in ctx.BreakJumps) PatchTo(b, end);
+        _ctx.Loops.RemoveAt(_ctx.Loops.Count - 1);
+        SetDepth(X);
+    }
+
+    private void EmitLabeled(LabeledStmt lab)
+    {
+        switch (lab.Body)
+        {
+            case WhileStmt w: EmitWhile(w, lab.Label); break;
+            case DoWhileStmt d: EmitDoWhile(d, lab.Label); break;
+            case ForStmt f: EmitFor(f, lab.Label); break;
+            case LoopStmt l: EmitLoop(l, lab.Label); break;
+            case SwitchStmt s: EmitSwitch(s, lab.Label); break;
+            default:
+                _bag.Report(ErrorCode.MisplacedKeyword, lab.LabelSpan,
+                    "标签只能用于 while / do / for / loop / switch");
+                EmitStatement(lab.Body);
+                break;
+        }
     }
 
     private void EmitReturn(ReturnStmt r)
     {
         int X = _ctx!.Depth;
+        if (_ctx.IsModuleInit)
+            _bag.Report(ErrorCode.ReturnOutsideFunction, r.KeywordSpan,
+                "return 只能出现在函数里",
+                "顶层脚本请直接写语句；只有 fn 体里才能 return");
         if (r.Value is not null)
         {
             EmitExpression(r.Value);
@@ -502,6 +651,10 @@ public sealed partial class Emitter
         if (instanceDefaults.Count > 0 && userInit?.Body is null)
             imgMethods.Add(("init", EmitSyntheticInit(ts, c, instanceDefaults)));
 
+        // struct 的构造器：按字段声明顺序接收参数，用 InitField 绕过只读检查
+        if (c.IsStruct)
+            imgMethods.Add(("init", EmitStructInit(c)));
+
         img.Methods = imgMethods.ToArray();
         img.StaticMethods = staticEmits.Select(x => (x.Name, x.FuncIdx)).ToArray();
         img.StaticFieldNames = staticFieldNames.ToArray();
@@ -536,6 +689,43 @@ public sealed partial class Emitter
 
         _currentClass = savedClass;
         SetDepth(X);
+    }
+
+    /// <summary>struct 的合成 init：参数顺序 = 字段声明顺序。</summary>
+    private int EmitStructInit(ClassDecl c)
+    {
+        var fields = c.Members.OfType<FieldDecl>().Where(f => !f.Mods.IsStatic).ToList();
+        var syn = new FnCtx
+        {
+            Name = "init",
+            Arity = fields.Count,
+            IsMethod = true,
+            ModulePath = _path,
+            Parent = _ctx,
+            ParamNames = fields.Select(f => f.Name).ToArray(),
+        };
+        foreach (var tp in _ctx!.TypeParams) syn.TypeParams.Add(tp);
+        syn.LocalCount = fields.Count;
+
+        var saved = _ctx;
+        _ctx = syn;
+        PushScope();
+        for (int i = 0; i < fields.Count; i++)
+        {
+            MarkLine(fields[i]);
+            Push(Op.LoadThis);
+            PushU16(Op.LoadLocal, i);
+            PopU32(Op.InitField, NameIndex(fields[i].Name));
+            Pop(Op.Pop);
+        }
+        Push(Op.Null);
+        Pop(Op.Return);
+        PopScope();
+        _ctx = saved;
+
+        int idx = ReserveFunction();
+        FillFunction(idx, syn);
+        return idx;
     }
 
     /// <summary>有实例字段默认值但没有用户 init 时，合成 init。</summary>

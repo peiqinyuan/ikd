@@ -2,6 +2,13 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
+# 临时目录固定到仓库内：测试与打包会各自起子进程写临时目录，某些环境
+# （沙箱 / 受控文件夹 / 受限账户）会拒绝子进程写用户 %TEMP%，导致 I/O
+# 测试集体误报“访问被拒绝”。放在仓库内既不受限，也不会留下垃圾。
+$env:TMP = Join-Path $PSScriptRoot ".tmp"
+$env:TEMP = $env:TMP
+New-Item -ItemType Directory -Path $env:TMP -Force | Out-Null
+
 # 空间预检：单文件产物约 36MB，构建/临时解压需要余量
 $drive = (Get-Item $PSScriptRoot).PSDrive
 if ($drive.Free -ne $null -and $drive.Free -lt 500MB) {
@@ -31,7 +38,7 @@ if (-not (Test-Path $ikd)) { Write-Error "未生成 $ikd"; exit 1 }
 $appExamples = @(
     "hello.ikd", "shapes.ikd", "generics.ikd", "oo.ikd",
     "app.ikd", "closures.ikd", "match.ikd", "errors.ikd", "flow.ikd",
-    "macro.ikd", "http.ikd", "files.ikd", "override.ikd"
+    "macro.ikd", "http.ikd", "files.ikd", "override.ikd", "bytes.ikd", "box.ikd", "box.ikd", "struct.ikd"
 )
 
 Write-Host "== ikd version =="

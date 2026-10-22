@@ -25,6 +25,22 @@ public sealed class IkdString : IkdObject
     public override string ToString() => Value;
 }
 
+/// <summary>指针：指向一个可寻址的存储位置（局部变量、列表元素、对象字段），或为空。</summary>
+public sealed class IkdPtr : IkdObject
+{
+    /// <summary>元素类型的运行时描述（泛型擦除后仍保留元素类型信息，用于 is / as / sizeof）。</summary>
+    public TypeDesc ElementType;
+    public long ElementSize;
+    /// <summary>承载对象：Cell（局部变量/参数）、IkdList（列表元素）、IkdInstance（对象字段）；null 表示空指针。</summary>
+    public object? Target;
+    /// <summary>元素下标；Target 为 IkdInstance 时是字段在扁平化字段表中的下标。</summary>
+    public long Index;
+
+    public bool IsNull => Target is null;
+
+    public override string ToString() => IsNull ? "null" : $"Ptr<{ElementType}>";
+}
+
 public sealed class IkdList : IkdObject
 {
     public List<Value> Items { get; } = new();
@@ -60,6 +76,8 @@ public sealed class IkdClass : IkdObject
     public IkdFunction[] Methods { get; set; } = Array.Empty<IkdFunction>();
     public Dictionary<string, Value> Statics { get; } = new(StringComparer.Ordinal);
     public bool IsAbstract { get; set; }
+    /// <summary>struct：字段只读、结构化判等。</summary>
+    public bool IsStruct { get; set; }
     public int ClassId { get; set; }
 
     public IkdClass(string name) => Name = name;
@@ -190,12 +208,12 @@ public sealed class IkdNamespace : IkdObject
 
     public IkdNamespace(string name) => Name = name;
 
-    /// <summary>先查预置成员，再按 GlobalNames 索引读模块全局（解包 Cell）。</summary>
+    /// <summary>先查预置成员，再按 GlobalNames 索引读模块全局（解包 Cell）。只有 pub 导出的名字对外可见。</summary>
     public bool TryGetMember(string name, out Value value)
     {
         if (Members.TryGetValue(name, out value)) return true;
         var m = LiveModule;
-        if (m is not null)
+        if (m is not null && IsExported(m.Image, name))
         {
             var names = m.Image.GlobalNames;
             for (int i = 0; i < names.Length; i++)
@@ -209,6 +227,18 @@ public sealed class IkdNamespace : IkdObject
         value = Value.Null;
         return false;
     }
+
+    /// <summary>名字是否存在于模块中、但没有 pub 导出（用于更准确的报错）。</summary>
+    public bool HasHiddenMember(string name)
+    {
+        var m = LiveModule;
+        if (m is null) return false;
+        if (Array.IndexOf(m.Image.GlobalNames, name) < 0) return false;
+        return !IsExported(m.Image, name);
+    }
+
+    private static bool IsExported(ModuleImage image, string name)
+        => Array.IndexOf(image.ExportNames, name) >= 0;
 }
 
 /// <summary>枚举值。</summary>
@@ -346,6 +376,84 @@ public sealed class IkdRange : IkdIterable
         {
             value = Value.Of(_current);
             _current += _step;
+            return true;
+        }
+        value = Value.Null;
+        return false;
+    }
+}
+
+/// <summary>有容量限制的三维容器（Box）。</summary>
+public sealed class IkdBox : IkdObject
+{
+    public long Length { get; }
+    public long Width { get; }
+    public long Height { get; }
+    public long Capacity { get; }
+    public List<Value> Items { get; } = new();
+    public long Used { get; private set; }
+
+    public IkdBox(long len, long wid, long hei)
+    {
+        Length = len; Width = wid; Height = hei;
+        Capacity = checked(len * wid * hei);
+    }
+
+    public long Free => Capacity - Used;
+
+    public void Add(Value v)
+    {
+        long need = StdLib.SizeOf(v);
+        if (need > Free)
+            throw new IkdRuntimeException("OverflowError",
+                $"Box 空间不足：需要 {need} 字节，剩余 {Free} 字节（容量 {Capacity}）");
+        Items.Add(v); Used += need;
+    }
+
+    public void SetAt(int i, Value v)
+    {
+        long old = StdLib.SizeOf(Items[i]);
+        long need = StdLib.SizeOf(v);
+        long after = Used - old + need;
+        if (after > Capacity)
+            throw new IkdRuntimeException("OverflowError",
+                $"Box 空间不足：替换后需 {after} 字节，容量 {Capacity} 字节");
+        Items[i] = v; Used = after;
+    }
+
+    public void InsertAt(int i, Value v)
+    {
+        long need = StdLib.SizeOf(v);
+        if (need > Free)
+            throw new IkdRuntimeException("OverflowError",
+                $"Box 空间不足：需要 {need} 字节，剩余 {Free} 字节（容量 {Capacity}）");
+        Items.Insert(i, v); Used += need;
+    }
+
+    public Value RemoveAt(int i)
+    {
+        var v = Items[i];
+        Used -= StdLib.SizeOf(v);
+        Items.RemoveAt(i);
+        return v;
+    }
+
+    public void Clear()
+    {
+        Items.Clear(); Used = 0;
+    }
+}
+
+public sealed class BoxIter : IkdIterable
+{
+    private readonly IkdBox _box;
+    private int _idx;
+    public BoxIter(IkdBox box) => _box = box;
+    public override bool TryNext(out Value value)
+    {
+        if (_idx < _box.Items.Count)
+        {
+            value = _box.Items[_idx++];
             return true;
         }
         value = Value.Null;

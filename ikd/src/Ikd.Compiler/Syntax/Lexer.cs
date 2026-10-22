@@ -9,6 +9,7 @@ public sealed class Lexer
     private static readonly Dictionary<string, TokenKind> Keywords = new(StringComparer.Ordinal)
     {
         ["class"] = TokenKind.Class,
+        ["struct"] = TokenKind.Struct,
         ["interface"] = TokenKind.Interface,
         ["enum"] = TokenKind.Enum,
         ["fn"] = TokenKind.Fn,
@@ -18,6 +19,7 @@ public sealed class Lexer
         ["if"] = TokenKind.If,
         ["else"] = TokenKind.Else,
         ["while"] = TokenKind.While,
+        ["do"] = TokenKind.Do,
         ["for"] = TokenKind.For,
         ["in"] = TokenKind.In,
         ["loop"] = TokenKind.Loop,
@@ -26,6 +28,9 @@ public sealed class Lexer
         ["return"] = TokenKind.Return,
         ["match"] = TokenKind.Match,
         ["when"] = TokenKind.When,
+        ["switch"] = TokenKind.Switch,
+        ["case"] = TokenKind.Case,
+        ["default"] = TokenKind.Default,
         ["macro"] = TokenKind.Macro,
         ["throw"] = TokenKind.Throw,
         ["try"] = TokenKind.Try,
@@ -142,19 +147,41 @@ public sealed class Lexer
                 return Make(TokenKind.Bang, start);
             case '<':
                 Advance();
+                if (Current == '<')
+                {
+                    Advance();
+                    if (Current == '=') { Advance(); return Make(TokenKind.ShlEq, start); }
+                    return Make(TokenKind.Shl, start);
+                }
                 if (Current == '=') { Advance(); return Make(TokenKind.LtEq, start); }
                 return Make(TokenKind.Lt, start);
             case '>':
                 Advance();
+                if (Current == '>')
+                {
+                    Advance();
+                    if (Current == '=') { Advance(); return Make(TokenKind.ShrEq, start); }
+                    return Make(TokenKind.Shr, start);
+                }
                 if (Current == '=') { Advance(); return Make(TokenKind.GtEq, start); }
                 return Make(TokenKind.Gt, start);
             case '&':
                 if (Peek() == '&') { Advance(); Advance(); return Make(TokenKind.AmpAmp, start); }
-                return BadChar(start, '&');
+                Advance();
+                if (Current == '=') { Advance(); return Make(TokenKind.AmpEq, start); }
+                return Make(TokenKind.Amp, start);
             case '|':
                 if (Peek() == '|') { Advance(); Advance(); return Make(TokenKind.PipePipe, start); }
                 Advance();
+                if (Current == '=') { Advance(); return Make(TokenKind.PipeEq, start); }
                 return Make(TokenKind.Pipe, start);
+            case '^':
+                Advance();
+                if (Current == '=') { Advance(); return Make(TokenKind.CaretEq, start); }
+                return Make(TokenKind.Caret, start);
+            case '~':
+                Advance();
+                return Make(TokenKind.Tilde, start);
             case '?':
                 Advance();
                 if (Current == '?') { Advance(); return Make(TokenKind.QuestionQuestion, start); }

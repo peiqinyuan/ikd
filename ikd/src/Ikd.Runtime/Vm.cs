@@ -29,6 +29,19 @@ public sealed class Vm
     private const int MaxFrames = 4096;
     private const int MaxTries = 8192;
 
+    /// <summary>一个程序最多能创建的 Box 数量。</summary>
+    public const int MaxBoxes = 20;
+    private int _boxesCreated;
+
+    /// <summary>登记一个新创建的 Box；超过上限抛 RuntimeError。</summary>
+    public void RegisterBox()
+    {
+        if (_boxesCreated >= MaxBoxes)
+            throw new IkdRuntimeException("RuntimeError",
+                $"一个程序最多创建 {MaxBoxes} 个 Box（已创建 {_boxesCreated} 个）");
+        _boxesCreated++;
+    }
+
     private struct Frame
     {
         public IkdFunction Fn;
@@ -213,6 +226,7 @@ public sealed class Vm
                 FieldNames = ci.FieldNames,
                 FieldCount = ci.FieldCount,
                 IsAbstract = ci.IsAbstract,
+                IsStruct = ci.IsStruct,
                 ClassId = i,
             };
         }
@@ -601,6 +615,21 @@ public sealed class Vm
                             Push(value);
                             break;
                         }
+                        case Op.InitField:
+                        {
+                            var name = ModuleName(module, Disassembler.ReadU32(code, ref ip));
+                            var value = Pop();
+                            var recv = Pop();
+                            if (recv.AsRef is not IkdInstance inst)
+                                throw new IkdRuntimeException("TypeError", "InitField 只能用于实例");
+                            int fi = Array.IndexOf(inst.Class.FieldNames, name);
+                            if (fi < 0)
+                                throw new IkdRuntimeException("AttributeError",
+                                    $"{inst.Class.Name} 没有字段 {name}");
+                            inst.Fields[fi] = value;
+                            Push(value);
+                            break;
+                        }
                         case Op.CallProp:
                         {
                             var name = ModuleName(module, Disassembler.ReadU32(code, ref ip));
@@ -748,6 +777,20 @@ public sealed class Vm
                         case Op.Mul: BinNum((a, b) => a * b, (a, b) => a * b); break;
                         case Op.Div: BinNum(DivInt, (a, b) => a / b); break;
                         case Op.Mod: BinNum(ModInt, (a, b) => a % b); break;
+                        case Op.BAnd: BitAnd((a, b) => a & b, "&"); break;
+                        case Op.BOr: BitAnd((a, b) => a | b, "|"); break;
+                        case Op.BXor: BitAnd((a, b) => a ^ b, "^"); break;
+                        case Op.Shl: Shift(left: true, "<<"); break;
+                        case Op.Shr: Shift(left: false, ">>"); break;
+                        case Op.BNot:
+                        {
+                            var v = Pop();
+                            if (v.Kind != ValueKind.Int)
+                                throw new IkdRuntimeException("TypeError",
+                                    $"运算符 ~ 需要 Int，实得 {StdLib.TypeNameOf(v)}");
+                            Push(Value.Of(~v.AsLong));
+                            break;
+                        }
                         case Op.Neg:
                         {
                             var v = Pop();
@@ -935,6 +978,36 @@ public sealed class Vm
             Push(Value.Of(ff(ToDouble(a), ToDouble(b))));
     }
 
+    /// <summary>位运算：两个操作数都必须是 Int。</summary>
+    private void BitAnd(Func<long, long, long> f, string name)
+    {
+        var b = Pop();
+        var a = Pop();
+        if (a.Kind != ValueKind.Int || b.Kind != ValueKind.Int)
+            throw new IkdRuntimeException("TypeError",
+                $"运算符 {name} 需要两个 Int，实得 {StdLib.TypeNameOf(a)} 和 {StdLib.TypeNameOf(b)}");
+        Push(Value.Of(f(a.AsLong, b.AsLong)));
+    }
+
+    /// <summary>位移：位数必须非负；≥64 时左移得 0，右移按符号补齐。</summary>
+    private void Shift(bool left, string name)
+    {
+        var b = Pop();
+        var a = Pop();
+        if (a.Kind != ValueKind.Int || b.Kind != ValueKind.Int)
+            throw new IkdRuntimeException("TypeError",
+                $"运算符 {name} 需要两个 Int，实得 {StdLib.TypeNameOf(a)} 和 {StdLib.TypeNameOf(b)}");
+        long n = b.AsLong;
+        if (n < 0)
+            throw new IkdRuntimeException("ValueError", $"位移位数不能为负：{n}");
+        if (n >= 64)
+        {
+            Push(Value.Of(left ? 0L : (a.AsLong < 0 ? -1L : 0L)));
+            return;
+        }
+        Push(Value.Of(left ? a.AsLong << (int)n : a.AsLong >> (int)n));
+    }
+
     private static double ToDouble(Value v) => v.Kind == ValueKind.Int ? v.AsLong : v.AsDouble;
 
     private static long DivInt(long a, long b)
@@ -999,6 +1072,9 @@ public sealed class Vm
                         $"类 {cls.Name} 没有静态成员 {name}");
                 case IkdNamespace ns:
                     if (ns.TryGetMember(name, out var mv)) return mv;
+                    if (ns.HasHiddenMember(name))
+                        throw new IkdRuntimeException("AttributeError",
+                            $"模块 {ns.Name} 的成员 {name} 不是 pub，模块外部不可访问");
                     throw new IkdRuntimeException("AttributeError",
                         $"模块 {ns.Name} 没有成员 {name}");
                 case IkdError err:
@@ -1035,6 +1111,9 @@ public sealed class Vm
     {
         if (recv.Kind == ValueKind.Ref && recv.AsRef is IkdInstance inst)
         {
+            if (inst.Class.IsStruct)
+                throw new IkdRuntimeException("TypeError",
+                    $"struct {inst.Class.Name} 的字段是只读的，不能修改 {name}");
             var fields = inst.Class.FieldNames;
             for (int i = 0; i < fields.Length; i++)
                 if (fields[i] == name)
@@ -1115,6 +1194,7 @@ public sealed class Vm
             case IkdList list: return new ListIter(list);
             case IkdMap map: return new MapIter(map);
             case IkdString s: return new StrIter(s.Value);
+            case IkdBox box: return new BoxIter(box);
         }
         throw new IkdRuntimeException("TypeError", $"{StdLib.TypeNameOf(v)} 不可迭代");
     }
@@ -1129,6 +1209,15 @@ public sealed class Vm
                 throw new IkdRuntimeException("IndexError",
                     $"下标 {i} 超出范围 (长度 {list.Items.Count})");
             return list.Items[(int)i];
+        }
+        if (target.AsRef is IkdBox box)
+        {
+            long i = StdLib.ToIntOrThrow(idx);
+            if (i < 0) i += box.Items.Count;
+            if (i < 0 || i >= box.Items.Count)
+                throw new IkdRuntimeException("IndexError",
+                    $"下标 {i} 超出范围 (长度 {box.Items.Count})");
+            return box.Items[(int)i];
         }
         if (target.AsRef is IkdMap map)
         {
@@ -1157,6 +1246,16 @@ public sealed class Vm
                 throw new IkdRuntimeException("IndexError",
                     $"下标 {i} 超出范围 (长度 {list.Items.Count})");
             list.Items[(int)i] = value;
+            return;
+        }
+        if (target.AsRef is IkdBox box)
+        {
+            long i = StdLib.ToIntOrThrow(idx);
+            if (i < 0) i += box.Items.Count;
+            if (i < 0 || i >= box.Items.Count)
+                throw new IkdRuntimeException("IndexError",
+                    $"下标 {i} 超出范围 (长度 {box.Items.Count})");
+            box.SetAt((int)i, value);
             return;
         }
         if (target.AsRef is IkdMap map)
@@ -1195,6 +1294,8 @@ public sealed class Vm
                 return v.AsRef is IkdList;
             case TypeDesc.TypeDescKind.Map:
                 return v.AsRef is IkdMap;
+            case TypeDesc.TypeDescKind.Box:
+                return v.AsRef is IkdBox;
             case TypeDesc.TypeDescKind.Fn:
                 return v.AsRef is IkdClosure or IkdNativeFn or IkdBoundMethod or BoundNative;
             case TypeDesc.TypeDescKind.Class:

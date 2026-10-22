@@ -15,7 +15,10 @@ internal sealed class Symbol
     public string Name = "";
     public SymKind Kind;
     public int Index;
+    /// <summary>const 绑定：永远不可赋值。</summary>
     public bool IsConst;
+    /// <summary>let 绑定：不可重新赋值（字段不在此列）。</summary>
+    public bool IsLet;
 }
 
 internal sealed class Scope
@@ -63,6 +66,10 @@ internal sealed class LoopCtx
 {
     public int ContinueTarget;
     public int TryDepth;
+    /// <summary>标签名（label: while ...）；null 表示未命名。</summary>
+    public string? Label;
+    /// <summary>switch 也压一个上下文让 break 可用，但它不是循环（continue 不能指向它）。</summary>
+    public bool IsSwitch;
     public readonly List<int> BreakJumps = new();
     public readonly List<int> ContinueJumps = new();
 }
@@ -125,10 +132,16 @@ public sealed partial class Emitter
         ["sizeof"] = "sizeof",
         ["readText"] = "readText",
         ["writeText"] = "writeText",
+        ["readBytes"] = "readBytes",
+        ["readBytesAt"] = "readBytesAt",
+        ["writeBytes"] = "writeBytes",
+        ["ord"] = "ord",
+        ["chr"] = "chr",
         ["range"] = "range",
         ["assert"] = "assert",
         ["List"] = "List",
         ["Map"] = "Map",
+        ["Box"] = "Box",
     };
 
     private readonly ProgramState _prog;
@@ -334,16 +347,46 @@ public sealed partial class Emitter
             case "Error": return New(TypeDesc.TypeDescKind.Error);
             case "List":
             {
+                if (nt.TypeArgs.Count > 1)
+                    _bag.Report(ErrorCode.TypeArgumentCountMismatch, nt.Span,
+                        $"'List' 最多接受 1 个类型实参，实得 {nt.TypeArgs.Count} 个");
                 var d = New(TypeDesc.TypeDescKind.List);
-                if (nt.TypeArgs.Count > 0) d.Args = new[] { ResolveTypeDesc(nt.TypeArgs[0]) };
+                if (nt.TypeArgs.Count > 0)
+                {
+                    d.Args = new[] { ResolveTypeDesc(nt.TypeArgs[0]) };
+                    for (int i = 1; i < nt.TypeArgs.Count; i++) ResolveTypeDesc(nt.TypeArgs[i]);
+                }
                 return d;
             }
-            case "Map": return New(TypeDesc.TypeDescKind.Map);
+            case "Map":
+            {
+                if (nt.TypeArgs.Count is not (0 or 2))
+                    _bag.Report(ErrorCode.TypeArgumentCountMismatch, nt.Span,
+                        $"'Map' 需要 0 或 2 个类型实参（键、值），实得 {nt.TypeArgs.Count} 个");
+                foreach (var a in nt.TypeArgs) ResolveTypeDesc(a);
+                return New(TypeDesc.TypeDescKind.Map);
+            }
             case "Fn": return New(TypeDesc.TypeDescKind.Fn);
+            case "Box" when !_types.ContainsKey("Box"):
+            {
+                if (nt.TypeArgs.Count > 0)
+                    _bag.Report(ErrorCode.TypeArgumentCountMismatch, nt.Span,
+                        $"内置类型 'Box' 不接受类型实参，实得 {nt.TypeArgs.Count} 个");
+                return New(TypeDesc.TypeDescKind.Box);
+            }
         }
 
         if (_types.TryGetValue(nt.Name, out var ts))
         {
+            int expected = ts.Kind switch
+            {
+                TypeSymKind.Class => ts.Class?.TypeParams.Count ?? 0,
+                TypeSymKind.Interface => ts.Interface?.TypeParams.Count ?? 0,
+                _ => 0,
+            };
+            if (nt.TypeArgs.Count != expected)
+                _bag.Report(ErrorCode.TypeArgumentCountMismatch, nt.Span,
+                    $"类型 '{nt.Name}' 需要 {expected} 个类型实参，实得 {nt.TypeArgs.Count} 个");
             foreach (var a in nt.TypeArgs) ResolveTypeDesc(a);
             return ts.Kind switch
             {
@@ -384,7 +427,7 @@ public sealed partial class Emitter
         if (s.Parent is not null) _ctx.Scope = s.Parent;
     }
 
-    private Symbol DeclareLocal(string name, bool isConst, TextSpan span)
+    private Symbol DeclareLocal(string name, bool isConst, TextSpan span, bool isLet = false)
     {
         var scope = _ctx!.Scope;
         if (scope.FindLocal(name) is not null)
@@ -395,6 +438,7 @@ public sealed partial class Emitter
             Kind = SymKind.Local,
             Index = _ctx.LocalCount++,
             IsConst = isConst,
+            IsLet = isLet,
         };
         scope.Vars[name] = sym;
         return sym;
@@ -405,7 +449,8 @@ public sealed partial class Emitter
     private bool IsAtModuleLevel()
         => _ctx is { IsModuleInit: true } && ReferenceEquals(_ctx.Scope, _globalscope);
 
-    private Symbol DeclareGlobal(string name, bool isConst, TextSpan span)
+    private Symbol DeclareGlobal(string name, bool isConst, TextSpan span,
+        bool isLet = false, bool exported = false)
     {
         if (_globalscope.FindLocal(name) is not null || _types.ContainsKey(name) ||
             _macros.ContainsKey(name))
@@ -420,11 +465,12 @@ public sealed partial class Emitter
             Kind = SymKind.Global,
             Index = _globalNames.Count,
             IsConst = isConst,
+            IsLet = isLet,
         };
         _globalNames.Add(name);
         _globals[name] = sym.Index;
         _globalscope.Vars[name] = sym;
-        _exports.Add(name);
+        if (exported) _exports.Add(name);
         return sym;
     }
 
@@ -462,6 +508,15 @@ public sealed partial class Emitter
         return AddUpvalue(ctx, UpvalueDesc.FromUpvalue(outer));
     }
 
+    /// <summary>沿外层函数链找被闭包捕获的变量声明（用于 const / let 的不可变检查）。</summary>
+    private Symbol? LookupUpvalueSymbol(FnCtx ctx, string name)
+    {
+        for (var p = ctx.Parent; p is not null; p = p.Parent)
+            if (LookupValue(p, name) is { } sym)
+                return sym;
+        return null;
+    }
+
     // ----------------------------------------------------------------
     //  声明阶段
     // ----------------------------------------------------------------
@@ -478,7 +533,7 @@ public sealed partial class Emitter
                     else
                     {
                         // 先注册为全局（供命名空间导出），再进类型表
-                        DeclareGlobal(c.Name, true, c.NameSpan);
+                        DeclareGlobal(c.Name, true, c.NameSpan, exported: c.Mods.IsPub);
                         _types[c.Name] = new TypeSymbol
                         {
                             Name = c.Name,
@@ -494,7 +549,7 @@ public sealed partial class Emitter
                         _bag.Report(ErrorCode.DuplicateDefinition, e.NameSpan, $"'{e.Name}' 已经定义");
                     else
                     {
-                        DeclareGlobal(e.Name, true, e.NameSpan);
+                        DeclareGlobal(e.Name, true, e.NameSpan, exported: e.Mods.IsPub);
                         _types[e.Name] = new TypeSymbol
                         {
                             Name = e.Name,
@@ -612,10 +667,11 @@ public sealed partial class Emitter
                     break;
                 }
                 case FnDecl f:
-                    DeclareGlobal(f.Name, true, f.NameSpan);
+                    DeclareGlobal(f.Name, true, f.NameSpan, exported: f.Mods.IsPub);
                     break;
                 case VarDeclStmt v:
-                    DeclareGlobal(v.Name, v.Kind == VarDeclKind.Const, v.NameSpan);
+                    DeclareGlobal(v.Name, v.Kind == VarDeclKind.Const, v.NameSpan,
+                        isLet: v.Kind == VarDeclKind.Let);
                     break;
             }
         }
@@ -681,13 +737,21 @@ public sealed partial class Emitter
         {
             if (_types.TryGetValue(bn.Name, out var bt) && bt.Kind == TypeSymKind.Class)
             {
-                baseIndex = bt.ClassIndex;
-                ts.Base = bt;
-                ts.HasAnyInit = bt.HasAnyInit;
-                ts.HasAnyDefaults = bt.HasAnyDefaults;
-                foreach (var m in bt.Methods) if (!ts.Methods.Contains(m)) ts.Methods.Add(m);
-                foreach (var f in bt.FieldNames) ts.FieldNames.Add(f);
-                foreach (var id in bt.InterfaceIds) ts.InterfaceIds.Add(id);
+                if (bt.Class is { IsStruct: true })
+                {
+                    _bag.Report(ErrorCode.CannotInheritFrom, c.BaseSpan,
+                        $"不能从 struct '{bn.Name}' 继承");
+                }
+                else
+                {
+                    baseIndex = bt.ClassIndex;
+                    ts.Base = bt;
+                    ts.HasAnyInit = bt.HasAnyInit;
+                    ts.HasAnyDefaults = bt.HasAnyDefaults;
+                    foreach (var m in bt.Methods) if (!ts.Methods.Contains(m)) ts.Methods.Add(m);
+                    foreach (var f in bt.FieldNames) ts.FieldNames.Add(f);
+                    foreach (var id in bt.InterfaceIds) ts.InterfaceIds.Add(id);
+                }
             }
             else if (_types.TryGetValue(bn.Name, out var it2) && it2.Kind == TypeSymKind.Interface)
                 baseIsInterface = true;
@@ -734,6 +798,12 @@ public sealed partial class Emitter
         foreach (var m in c.Members)
             if (m is FieldDecl fd && !fd.Mods.IsStatic)
             {
+                if (ts.FieldNames.Contains(fd.Name))
+                {
+                    _bag.Report(ErrorCode.DuplicateDefinition, fd.NameSpan,
+                        $"字段 '{fd.Name}' 重复定义");
+                    continue;
+                }
                 ts.FieldNames.Add(fd.Name);
                 if (fd.Value is not null)
                 {
@@ -741,6 +811,16 @@ public sealed partial class Emitter
                     ts.OwnDefaults = true;
                 }
             }
+
+        // struct 没有用户 init：构造参数就是字段，按声明顺序传
+        if (c.IsStruct)
+        {
+            ts.OwnInitArity = ts.FieldNames.Count;
+            ts.HasInit = true;
+            ts.HasAnyInit = true;
+            ts.HasAnyDefaults = false;
+            ts.OwnDefaults = false;
+        }
 
         foreach (var m in c.Members)
         {
@@ -783,7 +863,8 @@ public sealed partial class Emitter
         img.InterfaceIds = interfaceIds.ToArray();
         img.FieldNames = ts.FieldNames.ToArray();
         img.FieldCount = ts.FieldNames.Count;
-        img.IsAbstract = c.Mods.IsAbstract;
+        img.IsAbstract = !c.IsStruct && c.Mods.IsAbstract;
+        img.IsStruct = c.IsStruct;
     }
 
     /// <summary>
@@ -1011,6 +1092,13 @@ public sealed partial class Emitter
             DeclareLocal(p.Name, false, p.NameSpan);
         }
         if (returnType is not null) ResolveTypeDesc(returnType);
+
+        // E3026：声明了非 Void 返回类型，就必须保证所有路径都有返回值
+        if (returnType is not null && !IsVoidReturn(returnType) && !AlwaysReturns(body))
+            _bag.Report(ErrorCode.MissingReturnValue,
+                returnType.Span.Length > 0 ? returnType.Span : body.Span,
+                $"函数 '{name}' 声明返回 {ReturnTypeText(returnType)}，但并非所有路径都有返回值",
+                "在函数末尾补 return，或把返回类型改为 Void");
 
         // 形参装箱成 Cell，便于闭包捕获
         for (int i = 0; i < parms.Count; i++)

@@ -53,6 +53,7 @@ public static class ImageCodec
                 w.Strs(c.FieldNames);
                 w.Int(c.FieldCount);
                 w.Bool(c.IsAbstract);
+                w.Bool(c.IsStruct);
                 w.Int(c.Methods.Length);
                 foreach (var (n, fi) in c.Methods) { w.Str(n); w.Int(fi); }
                 w.Int(c.StaticMethods.Length);
@@ -173,6 +174,7 @@ public static class ImageCodec
                     FieldNames = r.Strs(),
                     FieldCount = r.Int(),
                     IsAbstract = r.Bool(),
+                    IsStruct = r.Bool(),
                 };
                 int nm = r.Int();
                 var meth = new (string, int)[nm];

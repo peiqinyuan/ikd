@@ -24,6 +24,7 @@
 | `Void` | 无返回值 |
 | `List<T>` | 列表 |
 | `Map<K, V>` | 映射 |
+| `Box` | 限容容器，容量按字节计：`Box(len, wid, hei)` |
 | `Fn` | 函数值 |
 
 字符串支持插值：`"你好 ${name}"`。`+` 可拼接字符串。
@@ -46,6 +47,8 @@ fn greet(name) {          // 省略返回类型视为 Void
 
 入口为 `fn main(args)`。`args` 是 `List<Str>`。`main` 若返回 `Int`，作为进程退出码。
 
+`let` 绑定不可重新赋值，需要可变用 `var`；`let` / `const` 被重新赋值都报 `E3030`。`return` 出现在函数外报 `E3015`。声明了非 `Void` 返回类型的函数必须在所有路径上 `return` 或 `throw`，否则报 `E3026`。
+
 ## 闭包
 
 ```ikd
@@ -57,7 +60,7 @@ let g = fn (a) { return a + 1 }
 
 ## 类、继承、接口
 
-单继承、多接口。默认成员私有，`pub` 公开。支持 `static`、`abstract`、`virtual`、`override`。
+单继承、多接口。`pub` 决定名字能否被其他模块导入（见「模块」）；类成员级的访问控制尚未实现，见文末「已知限制」。支持 `static`、`abstract`、`virtual`、`override`。
 
 ```ikd
 interface Shape {
@@ -109,6 +112,35 @@ class Circle : Shape {
 
 见 `examples/override.ikd`。
 
+## struct（不可变记录）
+
+`struct` 声明一个**不可变记录**：字段在构造时按声明顺序传入，之后只读；`==` / `!=` 按字段结构比较。它不像 `class` 那样有方法、构造器、继承和接口。
+
+```ikd
+struct Point {
+    x: Int;
+    y: Int;
+}
+
+let p = Point(1, 2)
+println(toStr(p.x))          // 1
+println(toStr(p == Point(1, 2)))   // true
+p.x = 3                      // 运行时 TypeError：字段只读
+```
+
+规则：
+
+- 字段写作 `名字: 类型;`，不能给默认值，也不能声明 `fn` / `init`。
+- 构造：`Point(1, 2)` 或 `new Point(1, 2)`，参数个数必须与字段数一致（`E3004`）。
+- 字段只读：构造后任何赋值（含 `+=`）都抛 `TypeError`；`InitField` 只由合成构造器使用。
+- 不能继承 struct，也不能从 struct 继承（`E3010`）；struct 自身不能有基类或接口。
+- 判等是结构化的、可递归：两个同类型 struct 逐字段用 `==` 比较，嵌套 struct 也成立；超过 64 层后退化为引用比较，避免环导致栈溢出。
+- `typeOf(p)` 是 `"Point"`，`p is Point` 为 `true`，`sizeof(p)` 按实例字段计。
+- 不可变是**浅层**的：字段本身不能重新赋值，但字段引用的 `List` / `Map` 仍可被修改。
+- struct 不可迭代（`for x in p` 抛 `TypeError`）。
+
+见 `examples/struct.ikd`。
+
 ## 枚举与 match
 
 `match` 是表达式，支持字面量、`is Type`、枚举解构、`when` 守卫、`_`。
@@ -136,12 +168,45 @@ fn ev(op, a, b) {
 ```ikd
 if (x > 0) { ... } else { ... }
 while (ok) { ... }
+do { ... } while (ok)          // 先执行一次，再判断
 for x in xs { ... }
 loop { break }
+switch (n) { case 1 { ... } default { ... } }
 return expr
 ```
 
 三元：`cond ? a : b`。
+
+`return` / `throw` / `break` / `continue` 之后、同一块里还没执行的语句会产生 `E3027` 警告（仍然会编译，只是永远执行不到）。
+
+### switch
+
+`switch` 按值匹配，命中即执行整个 case 块并结束——**没有 C 式贯穿**，不需要在末尾写 `break`；`default` 可选。subject 只求值一次，`case` 的值可以是任意表达式，用 `==` 比较：
+
+```ikd
+switch (n) {
+    case 0 { println("零") }
+    case 1 { println("一") }
+    default { println("其它") }
+}
+```
+
+`switch` 里可以写 `break` 提前结束整个 switch；`continue` 仍然作用于外层循环。
+
+### 标签
+
+`while` / `do` / `for` / `loop` / `switch` 可以带标签，`break 标签` / `continue 标签` 直接跳到对应层：
+
+```ikd
+outer: for a in xs {
+    for b in ys {
+        if (skip(b)) { continue outer }
+        if (a == b) { break outer }
+    }
+}
+```
+
+标签只能用于上述语句；找不到标签、或 `continue` 指向 `switch`，分别报 `E3016` / `E3017`。
 
 ### if 表达式
 
@@ -176,11 +241,11 @@ import "std.io"
 import "./util.ikd" as util
 ```
 
-用户模块路径相对当前文件；可省略 `.ikd`。被导入模块里需 `pub` 才能被外面用。默认别名是文件名（去掉后缀）。
+用户模块路径相对当前文件；可省略 `.ikd`。只有 `pub` 的类 / 枚举 / 函数才能被其他模块访问；顶层 `let` / `var` / `const` 不导出，访问未导出的名字会抛运行时 `AttributeError`。默认别名是文件名（去掉后缀）。
 
 ## 泛型
 
-编译期检查、运行期类型擦除。
+运行期类型擦除；编译期检查类型实参个数（E3022），不做类型兼容性检查。
 
 ```ikd
 class Box<T> {
@@ -192,9 +257,13 @@ class Box<T> {
 fn id<T>(x: T): T { return x }
 ```
 
+`List` 接受 0 或 1 个实参，`Map` 接受 0 或 2 个（键、值），内置 `Box` 不接受实参；用户泛型类 / 接口的实参个数必须与声明一致，否则报 `E3022`。
+
 ## 运算符
 
-算术 `+ - * / %`，比较 `== != < <= > >=`，逻辑 `&& || !` 以及 `and or not`，空合并 `??`，可选成员 `?.`，复合赋值 `+= -= *= /= %=`。
+算术 `+ - * / %`，位运算 `& | ^ << >> ~`（操作数必须是 `Int`；位移位数 < 0 报 `ValueError`，≥ 64 时左移得 0、右移按符号补齐），比较 `== != < <= > >=`，逻辑 `&& || !` 以及 `and or not`，空合并 `??`，可选成员 `?.`，复合赋值 `+= -= *= /= %= &= |= ^= <<= >>=`。
+
+位运算优先级与 C 一致（由低到高）：`|` → `^` → `&` → `==`/`!=` → 比较 → `<<`/`>>` → `+`/`-` → `*`/`/`/`%`。
 
 ## 集合字面量
 
@@ -208,6 +277,70 @@ m["a"]
 也可以用构造函数创建：`List()`、`List(1, 2, 3)`、`Map()`、`Map("a", 1, "b", 2)`（键值成对，奇数个参数报运行时错误）。
 
 常用方法：列表 `push pop insert remove get set contains`，映射 `get set has remove keys values`，字符串 `len contains`。
+
+字符串与码点：
+
+| 方法 | 说明 |
+|---|---|
+| `s.bytes()` | 按 UTF-8 编码，返回 `List<Int>`（每项 `0..255`） |
+| `s.codePoints()` | 按 Unicode 码点拆开，返回 `List<Int>`；非 BMP 字符合成一个码点 |
+| `s.chars()` | 按 UTF-16 码元拆开，返回 `List<Str>`（每个是 1 个字符） |
+| `s.charAt(i)` | 第 `i` 个 UTF-16 码元，返回 `Str`；越界报 `IndexError` |
+
+`bytes()` / `codePoints()` 与全局的 `ord` / `chr` 配合，可在不引入 `byte` 类型的前提下处理二进制与字符编码。
+
+## Box（限容容器）
+
+`Box(len, wid, hei)` 创建一个容量为 `len × wid × hei` **字节**的容器。元素本身不额外占容量，每次写入按 `sizeof` 的近似大小累计；放不下时抛 `OverflowError`，可用 `try / catch` 捕获。
+
+```ikd
+let b: Box = Box(4, 2, 2);   // 容量 16 字节
+b.push(1);                   // Int 占 8 字节
+b.push(2);                   // 再 8 字节，正好满
+println(toStr(b.used()));    // 16
+println(toStr(b.free()));    // 0
+try { b.push(3); } catch e { println(toStr(e)); }   // OverflowError: Box 空间不足…
+```
+
+| 成员 | 说明 |
+|---|---|
+| `len()` / `count()` / `isEmpty()` | 元素个数 / 是否为空 |
+| `capacity()` / `used()` / `free()` | 容量、已用、剩余字节数 |
+| `isFull()` | 剩余为 0 时 `true` |
+| `canFit(v)` | 该值按 `sizeof` 还放得下吗（不实际放入） |
+| `dims()` | 返回 `[长, 宽, 高]` |
+| `put(v)` / `push(v)` / `pop()` | 尾部追加（两写法等价）/ 弹出最后一个元素 |
+| `get(i)` / `set(i, v)` / `b[i]` / `b[i] = v` | 按下标读写，支持负下标；替换后若超容量抛 `OverflowError` 且原值不变 |
+| `insert(i, v)` / `removeAt(i)` / `remove(v)` | 插入 / 按下标删除 / 按值删除（删除会返还空间） |
+| `contains(v)` / `indexOf(v)` | 查找 |
+| `clear()` | 清空，空间全部返还 |
+| `toList()` | 复制为普通 `List` |
+| `forEach(fn)` / `map(fn)` / `filter(fn)` / `fold(acc, fn)` / `find(fn)` | 高阶方法；`map` / `filter` 返回新 `List` |
+
+### Box.Hash_ENCRYPTION()
+
+对 Box 内**全部数据**做确定性序列化后哈希，返回小写十六进制字符串。默认 `SHA256`，可传算法名选择：`"MD5"` / `"SHA1"` / `"SHA256"` / `"SHA512"`（大小写、`-` / `_` 分隔均可，如 `"sha-256"`）。不支持的算法抛 `ValueError`。
+
+```ikd
+let b = Box(9, 9, 9);
+b.put("机密数据");
+let h1 = b.Hash_ENCRYPTION();          // SHA-256，64 个十六进制字符
+let h2 = b.Hash_ENCRYPTION("MD5");     // 32 个字符
+let h3 = b.Hash_ENCRYPTION("SHA512");  // 128 个字符
+println(toStr(h1 == b.Hash_ENCRYPTION()));   // true：内容不变哈希不变
+b.put("再放一个");
+println(toStr(h1 != b.Hash_ENCRYPTION()));   // true：内容变了哈希就变
+```
+
+序列化规则保证**内容相同则哈希相同**，与放入顺序无关（`Map` 的键按字典序排列后再哈希）；支持嵌套的 `List` / `Map` / `Box` / 实例（按字段顺序）/ 枚举。它适合做**完整性校验**（放满后校验有没有被动过），不是加密。
+
+- 可迭代：`for x in b { ... }`。
+- `typeOf(b)` 是 `"Box"`，`b is Box` 为 `true`。
+- `sizeof(b)` = `24 + 16 × 元素数`；`sizeof(Box)` 在编译期折叠为 `24`。
+- **每个程序最多创建 20 个 `Box`**：第 21 个抛 `RuntimeError`（按创建次数计，释放/回收不会返还额度）；每次 `ikd run`、每个打包的 exe 都是独立的程序，额度各自重置。
+- 同名的用户类（如 `class Box<T>`）会遮蔽内置的 `Box` 构造函数，按普通类实例化处理（不受 20 个限额影响）。
+
+见 `examples/box.ikd`。
 
 ## 宏（macro）
 
@@ -240,11 +373,19 @@ for i in range(0, 10) {
 
 ## 预置函数
 
-全局可用（不必 import）：`print`、`println`、`readLine`、`toStr`、`toInt`、`toFloat`、`len`、`sizeof`、`typeOf`、`range`、`assert`、`List`、`Map`、`readText`、`writeText`。
+全局可用（不必 import）：`print`、`println`、`readLine`、`toStr`、`toInt`、`toFloat`、`len`、`sizeof`、`typeOf`、`range`、`assert`、`List`、`Map`、`Box`、`ord`、`chr`、`readText`、`writeText`、`readBytes`、`readBytesAt`、`writeBytes`。
 
-`readText(path)` 读整个文件、`writeText(path, text)` 写整个文件（自动建父目录、UTF-8 无 BOM），是 `std.io` 同名函数的全局别名，方便快脚本；编译期就会检查参数个数。
+`readText(path)` 读整个文件、`writeText(path, text)` 写整个文件（自动建父目录、UTF-8 无 BOM），是 `std.io` 同名函数的全局别名，方便快脚本；编译期就会检查参数个数。`readBytes` / `writeBytes` 同理，是逐字节无损的二进制版本（见 `std.io`）。
 
-`sizeof(值)` 返回近似内存占用（字节）：`Null` 0、`Bool` 1、`Int` / `Float` 8、`Str` 16 + 2 × 字符数、`List` 16 + 16 × 元素数、`Map` 16 + 48 × 条目数、实例 16 + 16 × 字段数、闭包 48。写成 `sizeof(Int)`、`sizeof(Str)` 这类内置类型名时在编译期折叠成该类型的基础大小。
+`ord(s)` 返回字符串**首个字符**的 Unicode 码点（`Int`）；非 BMP 字符（如 `𝄞` 是 `U+1D11E`）会由代理对合成成一个码点。`chr(n)` 是逆运算，返回码点 `n` 对应的字符串；`n` 越界（不在 `0..1114111`）或落在代理区（`0xD800..0xDFFF`）报 `ValueError`。
+
+```ikd
+println(toStr(ord("A")))     // 65
+println(toStr(ord("中")))    // 20013
+println(chr(65) + chr(66))   // AB
+```
+
+`sizeof(值)` 返回近似内存占用（字节）：`Null` 0、`Bool` 1、`Int` / `Float` 8、`Str` 16 + 2 × 字符数、`List` 16 + 16 × 元素数、`Map` 16 + 48 × 条目数、`Box` 24 + 16 × 元素数、实例 16 + 16 × 字段数、闭包 48。写成 `sizeof(Int)`、`sizeof(Str)`、`sizeof(Box)` 这类内置类型名时在编译期折叠成该类型的基础大小。
 
 ## 标准库模块
 
@@ -252,7 +393,7 @@ for i in range(0, 10) {
 
 | 模块 | 成员 |
 |---|---|
-| `std.io` | `print` `println` `readLine` `readText` `readLines` `writeText` `appendText` `copy` `move` `delete` `exists` `isFile` `isDir` `fileSize` `makeDir` `listDir` `joinPath` `parentDir` `fileName` `baseName` `extension` `absolute` `cwd` |
+| `std.io` | `print` `println` `readLine` `readText` `writeText` `readBytes` `readBytesAt` `writeBytes` `appendBytes` `appendFile` `readLines` `appendText` `copy` `move` `delete` `exists` `isFile` `isDir` `fileSize` `makeDir` `listDir` `joinPath` `parentDir` `fileName` `baseName` `extension` `absolute` `cwd` |
 | `std.math` | `abs` `absf` `min` `max` `minf` `maxf` `sqrt` `pow` `floor` `ceil` `round` `sin` `cos` `tan` `log` `exp` `pi` `e` `random` |
 | `std.str` | `len` `upper` `lower` `trim` `split` `contains` `join` |
 | `std.list` | `new` `of` |
@@ -274,10 +415,31 @@ import "std.io";
 | `readLines(path)` | 按行读，返回 `List<Str>` |
 | `writeText(path, text)` | 覆盖写；父目录不存在时自动创建 |
 | `appendText(path, text)` | 追加写；文件不存在则创建 |
+| `readBytes(path)` | 读整个文件为 `List<Int>`，每项 `0..255`，**逐字节无损** |
+| `readBytesAt(path, offset, count)` | 从 `offset` 起读最多 `count` 字节（不足则截断）；大文件分块读用 |
+| `writeBytes(path, bytes)` | 把 `List<Int>`（每项 `0..255`）覆盖写成字节；父目录自动创建 |
+| `appendBytes(path, bytes)` | 把字节追加到文件末尾 |
+| `appendFile(dst, src)` | 把 `src` 文件的字节**流式**追加到 `dst` 末尾，返回追加字节数；大文件不占内存 |
 | `copy(src, dst)` | 复制，返回字节数 `Int`；父目录自动创建 |
 | `move(src, dst)` | 移动/改名（目标已存在则覆盖） |
 | `delete(path)` | 删文件或空目录；成功 `true`，不存在 `false`；**非空目录报 `IOError`** |
 | `fileSize(path)` | 字节数 `Int` |
+
+`readBytes` / `writeBytes` 用于处理**二进制数据**（如自举时读写字节码镜像）：值统一用 `List<Int>` 表示，每项必须是 `Int` 且在 `0..255`，否则抛 `TypeError` / `ValueError`。大文件（如复制宿主 exe）改用 `readBytesAt` 分块读、`appendFile` 流式追加，避免把整个文件读成 `List<Int>`。
+
+```ikd
+// 把 u32 按小端写进文件
+fn u32le(n) {
+    let b = [];
+    b.push(n % 256);
+    b.push((n / 256) % 256);
+    b.push((n / 65536) % 256);
+    b.push((n / 16777216) % 256);
+    return b;
+}
+io.writeBytes("out/n.bin", u32le(0x01020304));
+println(toStr(io.readBytes("out/n.bin")));  // [4, 3, 2, 1]
+```
 
 查询：
 
@@ -316,7 +478,7 @@ try {
 }
 ```
 
-写入一律 **UTF-8 且不带 BOM**。`readText` / `writeText` 也是全局预置函数。
+写入一律 **UTF-8 且不带 BOM**。`readText` / `writeText` / `readBytes` / `writeBytes` 也是全局预置函数。
 
 见 `examples/files.ikd`。
 
@@ -446,3 +608,13 @@ if (!r.get("ok")) {
 ## 程序结构建议
 
 一个可执行程序至少包含 `main`。用 `ikd build` 把字节码封进 `ikd.exe` 副本的尾部，得到可双击运行的用户程序。
+
+源文件必须是 UTF-8（可带 BOM）；编码无效报 `E4003`。
+
+## 已知限制（v0.1）
+
+- **类型标注不做检查**：`let x: Int = "abc"`、把 `Int` 传给 `fn f(s: Str)` 都不会报错；E3002（类型不匹配）、E3005（参数类型不对）尚未产出。类型标注目前只用于文档，以及 `is` / `as` 的运行时判断。
+- **类成员没有访问控制**：`pub` 只影响模块导出；"默认成员私有"和 E3020（访问权限不允许）还没实现，`let` 字段也能在任意位置赋值。
+- **`match` 穷尽性**：非穷尽只在运行时抛错，编译期不产出 E3029 警告（不可达的 match 分支会报 E3034 警告）。
+- **泛型**：只做运行时类型擦除；类型实参个数已检查（E3022），泛型参数之间的兼容性（E3028）不检查。
+- 其余"预留但尚未产出"的错误码见 [错误码](errors.md) 末尾。

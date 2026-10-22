@@ -1,0 +1,46 @@
+import "std.io";
+
+fn u32le(n) {
+    let b = [];
+    b.push(n % 256);
+    b.push((n / 256) % 256);
+    b.push((n / 65536) % 256);
+    b.push((n / 16777216) % 256);
+    return b;
+}
+
+fn main(args) {
+    println("== ord / chr ==");
+    println(toStr(ord("A")));          // 65
+    println(toStr(ord("中")));         // 20013
+    println(toStr(ord("𝄞")));         // 119070 (U+1D11E, 代理对)
+    println(chr(65));                   // A
+    println(chr(20013));                // 中
+    println(toStr(len(chr(119070))));   // 2 (UTF-16 代理对占 2 个 char)
+
+    println("== Str.bytes / codePoints ==");
+    println(toStr("中".bytes()));       // [228, 184, 173] UTF-8
+    println(toStr("A中".codePoints())); // [65, 20013]
+
+    println("== 二进制往返 ==");
+    let bytes = [0, 1, 127, 128, 255, 254];
+    let path = "dist/bytes.bin";
+    writeBytes(path, bytes);
+    println("fileSize = " + toStr(io.fileSize(path)));
+    let back = io.readBytes(path);
+    println("读回      = " + toStr(back));
+    println("一致      = " + toStr(toStr(back) == toStr(bytes)));
+
+    println("== 追加密文式追加 ==");
+    io.delete(path);
+    io.writeBytes(path, [1, 2]);
+    io.appendBytes(path, [3, 4]);
+    println("追加后    = " + toStr(io.readBytes(path)));
+
+    println("== u32 小端打包 ==");
+    io.writeBytes(path, u32le(0x0102_0304));
+    println("u32       = " + toStr(io.readBytes(path)));  // [4,3,2,1]
+
+    io.delete(path);
+    return 0;
+}

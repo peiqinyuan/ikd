@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Ikd.Compiler.Diagnostics;
 
 /// <summary>源文件文本 + 行列定位。</summary>
@@ -17,8 +19,16 @@ public sealed class SourceText
     public static SourceText From(string text, string path = "<输入>")
         => new(text ?? "", string.IsNullOrEmpty(path) ? "<输入>" : path);
 
+    /// <summary>读 UTF-8 源文件（可带 BOM）；不是合法 UTF-8 时抛 <see cref="DecoderFallbackException"/>。</summary>
     public static SourceText FromFile(string path)
-        => new(File.ReadAllText(path), path);
+    {
+        byte[] bytes = File.ReadAllBytes(path);
+        int offset = bytes.Length >= 3 &&
+                     bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+        string text = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false,
+            throwOnInvalidBytes: true).GetString(bytes, offset, bytes.Length - offset);
+        return new SourceText(text, path);
+    }
 
     public int Length => Text.Length;
     public int LineCount => _lineStarts.Length;

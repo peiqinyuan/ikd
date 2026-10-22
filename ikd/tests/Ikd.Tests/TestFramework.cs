@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.IO;
 
 namespace Ikd.Tests;
 
@@ -87,6 +88,14 @@ public static class TestRunner
 {
     public static int RunAll(string[] args)
     {
+        // 沙盒环境可能只允许写工作区内部：把 TMP/TEMP 指到 <工作区>\.tmp\tests，
+        // 使所有 Path.GetTempPath()（各测试的 NewDir）都落在可写位置。
+        // .tmp/ 已在 .gitignore 中。
+        string tmpRoot = Path.Combine(Directory.GetCurrentDirectory(), ".tmp", "tests");
+        Directory.CreateDirectory(tmpRoot);
+        Environment.SetEnvironmentVariable("TMP", tmpRoot);
+        Environment.SetEnvironmentVariable("TEMP", tmpRoot);
+
         string? filter = args.Length > 0 ? args[0] : null;
         var methods = Assembly.GetExecutingAssembly()
             .GetTypes()
@@ -136,6 +145,9 @@ public static class TestRunner
         }
 
         Console.WriteLine($"通过 {passed}，失败 {failures.Count}，用时 {sw.ElapsedMilliseconds}ms");
+
+        try { Directory.Delete(tmpRoot, recursive: true); } catch { /* 忽略 */ }
+
         return failures.Count == 0 ? 0 : 1;
     }
 }

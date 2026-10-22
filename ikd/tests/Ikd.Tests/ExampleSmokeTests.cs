@@ -22,6 +22,7 @@ public static class ExampleSmokeTests
         {
             "hello.ikd", "shapes.ikd", "generics.ikd", "oo.ikd",
             "app.ikd", "closures.ikd", "match.ikd", "errors.ikd",
+            "flow.ikd", "macro.ikd", "override.ikd", "box.ikd", "struct.ikd",
         };
 
         foreach (var name in mains)

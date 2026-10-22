@@ -1,0 +1,34 @@
+// struct：不可变记录（按位置构造、字段只读、结构化判等）
+struct Point {
+    x: Int;
+    y: Int;
+}
+
+struct Segment {
+    from: Point;
+    to: Point;
+}
+
+fn main(args) {
+    let a = Point(1, 2);
+    let b = Point(1, 2);
+    let c = Point(3, 4);
+
+    println("a = " + toStr(a.x) + "," + toStr(a.y));
+    println("a == b: " + toStr(a == b) + "，a == c: " + toStr(a == c));
+
+    let s1 = Segment(Point(0, 0), Point(3, 4));
+    let s2 = Segment(Point(0, 0), Point(3, 4));
+    println("嵌套判等: " + toStr(s1 == s2));
+
+    try {
+        a.x = 9;
+        println("不该到这");
+    } catch e {
+        println("只读: " + toStr(e));
+    }
+
+    println("typeOf = " + typeOf(a) + "，is Point = " + toStr(a is Point));
+    println("sizeof = " + toStr(sizeof(a)));
+    return 0;
+}

@@ -54,7 +54,7 @@ public enum ErrorCode
     UnreachableCode = 3027,
     GenericParameterMismatch = 3028,
     MatchNotExhaustive = 3029,
-    CannotAssignToConst = 3030,
+    CannotAssignToImmutable = 3030,
     ImportOutsideTopLevel = 3031,
     InvalidCast = 3032,
     EnumMemberNotFound = 3033,

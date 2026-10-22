@@ -13,6 +13,7 @@ public enum TokenKind
 
     // 关键字
     Class,
+    Struct,
     Interface,
     Enum,
     Fn,
@@ -22,6 +23,7 @@ public enum TokenKind
     If,
     Else,
     While,
+    Do,
     For,
     In,
     Loop,
@@ -30,6 +32,9 @@ public enum TokenKind
     Return,
     Match,
     When,
+    Switch,
+    Case,
+    Default,
     Throw,
     Try,
     Catch,
@@ -89,6 +94,18 @@ public enum TokenKind
     StarEq,          // *=
     SlashEq,         // /=
     PercentEq,       // %=
+
+    // 位运算
+    Amp,             // &
+    Caret,           // ^
+    Tilde,           // ~
+    Shl,             // <<
+    Shr,             // >>
+    AmpEq,           // &=
+    PipeEq,          // |=
+    CaretEq,         // ^=
+    ShlEq,           // <<=
+    ShrEq,           // >>=
 }
 
 public static class TokenKindExtensions
@@ -105,6 +122,7 @@ public static class TokenKindExtensions
         TokenKind.FloatLiteral => "小数",
         TokenKind.StringLiteral => "字符串",
         TokenKind.Class => "'class'",
+        TokenKind.Struct => "'struct'",
         TokenKind.Interface => "'interface'",
         TokenKind.Enum => "'enum'",
         TokenKind.Fn => "'fn'",
@@ -114,6 +132,7 @@ public static class TokenKindExtensions
         TokenKind.If => "'if'",
         TokenKind.Else => "'else'",
         TokenKind.While => "'while'",
+        TokenKind.Do => "'do'",
         TokenKind.For => "'for'",
         TokenKind.In => "'in'",
         TokenKind.Loop => "'loop'",
@@ -122,6 +141,9 @@ public static class TokenKindExtensions
         TokenKind.Return => "'return'",
         TokenKind.Match => "'match'",
         TokenKind.When => "'when'",
+        TokenKind.Switch => "'switch'",
+        TokenKind.Case => "'case'",
+        TokenKind.Default => "'default'",
         TokenKind.Throw => "'throw'",
         TokenKind.Try => "'try'",
         TokenKind.Catch => "'catch'",
@@ -179,6 +201,16 @@ public static class TokenKindExtensions
         TokenKind.StarEq => "'*='",
         TokenKind.SlashEq => "'/='",
         TokenKind.PercentEq => "'%='",
+        TokenKind.Amp => "'&'",
+        TokenKind.Caret => "'^'",
+        TokenKind.Tilde => "'~'",
+        TokenKind.Shl => "'<<'",
+        TokenKind.Shr => "'>>'",
+        TokenKind.AmpEq => "'&='",
+        TokenKind.PipeEq => "'|='",
+        TokenKind.CaretEq => "'^='",
+        TokenKind.ShlEq => "'<<='",
+        TokenKind.ShrEq => "'>>='",
         _ => $"'{kind}'",
     };
 }

@@ -506,6 +506,7 @@ public sealed partial class Emitter
             "Fn" => 48,
             "Range" => 24,
             "Error" => 24,
+            "Box" => 24,
             _ => -1,
         };
         return size >= 0;
@@ -562,6 +563,11 @@ public sealed partial class Emitter
             TokenKind.Star or TokenKind.StarEq => Op.Mul,
             TokenKind.Slash or TokenKind.SlashEq => Op.Div,
             TokenKind.Percent or TokenKind.PercentEq => Op.Mod,
+            TokenKind.Amp or TokenKind.AmpEq => Op.BAnd,
+            TokenKind.Pipe or TokenKind.PipeEq => Op.BOr,
+            TokenKind.Caret or TokenKind.CaretEq => Op.BXor,
+            TokenKind.Shl or TokenKind.ShlEq => Op.Shl,
+            TokenKind.Shr or TokenKind.ShrEq => Op.Shr,
             TokenKind.EqEq => Op.Eq,
             TokenKind.BangEq => Op.Ne,
             TokenKind.Lt => Op.Lt,
@@ -592,6 +598,9 @@ public sealed partial class Emitter
             case TokenKind.Bang:
             case TokenKind.Not:
                 Keep(Op.Not);
+                break;
+            case TokenKind.Tilde:
+                Keep(Op.BNot);
                 break;
             default:
                 _bag.Report(ErrorCode.InvalidOperatorOperands, u.OpSpan,
@@ -695,10 +704,17 @@ public sealed partial class Emitter
 
                 if (sym is { Kind: SymKind.Local } || up >= 0 || g >= 0)
                 {
-                    var decl = sym ?? (g >= 0 ? _globalscope.FindLocal(n.Name) : null);
+                    var decl = sym
+                        ?? (g >= 0
+                            ? _globalscope.FindLocal(n.Name)
+                            : LookupUpvalueSymbol(_ctx!, n.Name));
                     if (decl is { IsConst: true })
-                        _bag.Report(ErrorCode.CannotAssignToConst, n.NameSpan,
+                        _bag.Report(ErrorCode.CannotAssignToImmutable, n.NameSpan,
                             $"'{n.Name}' 是常量，不能赋值");
+                    else if (decl is { IsLet: true })
+                        _bag.Report(ErrorCode.CannotAssignToImmutable, n.NameSpan,
+                            $"'{n.Name}' 是 let 绑定，不能重新赋值",
+                            "需要可变请改用 'var'");
 
                     if (a.Op == TokenKind.Assign)
                     {
@@ -811,7 +827,7 @@ public sealed partial class Emitter
         foreach (var mem in _currentClass.Members)
             if (mem is FieldDecl fd && fd.Name == m.Name && fd.Kind == VarDeclKind.Const)
             {
-                _bag.Report(ErrorCode.CannotAssignToConst, m.NameSpan,
+                _bag.Report(ErrorCode.CannotAssignToImmutable, m.NameSpan,
                     $"'{m.Name}' 是常量字段，不能赋值");
                 return;
             }
@@ -869,7 +885,7 @@ public sealed partial class Emitter
             if (args.Count != arity)
                 _bag.Report(ErrorCode.ArgumentCountMismatch,
                     lParenSpan.Length > 0 ? lParenSpan : span,
-                    $"类 '{ts.Name}' 的构造器需要 {arity} 个参数，实得 {args.Count} 个");
+                    $"类型 '{ts.Name}' 的构造器需要 {arity} 个参数，实得 {args.Count} 个");
             Push(Op.Dup);                          // X+2
             foreach (var a in args) EmitExpression(a);  // X+2+n
             Emit(Op.CallProp);
@@ -881,7 +897,7 @@ public sealed partial class Emitter
         else if (args.Count > 0)
         {
             _bag.Report(ErrorCode.ArgumentCountMismatch, span,
-                $"类 '{ts.Name}' 没有构造器 init，不能传参数");
+                $"类型 '{ts.Name}' 没有构造器 init，不能传参数");
             foreach (var a in args)
             {
                 EmitExpression(a);

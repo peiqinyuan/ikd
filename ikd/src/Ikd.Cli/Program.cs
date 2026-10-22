@@ -83,7 +83,8 @@ public static class Program
             case "new":
                 return NewProject.Run(args.Skip(1).ToArray());
             default:
-                if (command.EndsWith(".ikd", StringComparison.OrdinalIgnoreCase))
+                if (command.EndsWith(".ikd", StringComparison.OrdinalIgnoreCase) ||
+                    command.EndsWith(".ikdb", StringComparison.OrdinalIgnoreCase))
                     return RunProgram(args);
                 Console.Error.WriteLine($"ikd: 未知命令 '{command}'，使用 'ikd help' 查看帮助。");
                 return 2;
@@ -128,8 +129,15 @@ public static class Program
 
         if (file is null)
         {
-            Console.Error.WriteLine("ikd: run 需要一个 .ikd 文件");
+            Console.Error.WriteLine("ikd: run 需要一个 .ikd 或 .ikdb 文件");
             return 2;
+        }
+
+        if (file.EndsWith(".ikdb", StringComparison.OrdinalIgnoreCase))
+        {
+            var image = LoadImageFile(file);
+            if (image is null) return 1;
+            return new Vm(image).Run(progArgs.ToArray());
         }
 
         var result = Compilation.CompileFile(file);
@@ -169,14 +177,41 @@ public static class Program
 
         if (file is null)
         {
-            Console.Error.WriteLine("ikd: build 需要一个 .ikd 文件");
+            Console.Error.WriteLine("ikd: build 需要一个 .ikd 或 .ikdb 文件");
             return 2;
         }
 
-        var result = Compilation.CompileFile(file);
-        if (!PrintDiagnostics(result.Diagnostics) || result.Image is null) return 1;
+        ProgramImage image;
+        if (file.EndsWith(".ikdb", StringComparison.OrdinalIgnoreCase))
+        {
+            var loaded = LoadImageFile(file);
+            if (loaded is null) return 1;
+            image = loaded;
+        }
+        else
+        {
+            var result = Compilation.CompileFile(file);
+            if (!PrintDiagnostics(result.Diagnostics) || result.Image is null) return 1;
+            image = result.Image;
+        }
 
         output ??= Path.ChangeExtension(Path.GetFileNameWithoutExtension(file), ".exe");
+
+        // -o 指向 .ikdb 时只写镜像文件，不打包 exe（自举/离线分发用）
+        if (output.EndsWith(".ikdb", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                File.WriteAllBytes(output, ImageCodec.Serialize(image));
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"ikd: 生成镜像失败: {ex.Message}");
+                return 1;
+            }
+            Console.WriteLine($"已生成 {output}");
+            return 0;
+        }
 
         string? host = FindHostExecutable();
         if (host is null)
@@ -188,7 +223,7 @@ public static class Program
         try
         {
             byte[] hostBytes = File.ReadAllBytes(host);
-            ImageCodec.AppendToExe(output, result.Image, hostBytes);
+            ImageCodec.AppendToExe(output, image, hostBytes);
         }
         catch (Exception ex)
         {
@@ -245,15 +280,41 @@ public static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("ikd: disasm 需要一个 .ikd 文件");
+            Console.Error.WriteLine("ikd: disasm 需要一个 .ikd 或 .ikdb 文件");
             return 2;
         }
-        var result = Compilation.CompileFile(args[0]);
-        if (!PrintDiagnostics(result.Diagnostics) || result.Image is null) return 1;
 
-        foreach (var m in result.Image.Modules)
+        ProgramImage image;
+        if (args[0].EndsWith(".ikdb", StringComparison.OrdinalIgnoreCase))
+        {
+            var loaded = LoadImageFile(args[0]);
+            if (loaded is null) return 1;
+            image = loaded;
+        }
+        else
+        {
+            var result = Compilation.CompileFile(args[0]);
+            if (!PrintDiagnostics(result.Diagnostics) || result.Image is null) return 1;
+            image = result.Image;
+        }
+
+        foreach (var m in image.Modules)
             Console.WriteLine(Disassembler.DisassembleModule(m));
         return 0;
+    }
+
+    /// <summary>从 .ikdb 文件读入程序镜像；失败时打印原因并返回 null。</summary>
+    private static ProgramImage? LoadImageFile(string path)
+    {
+        try
+        {
+            return ImageCodec.Deserialize(File.ReadAllBytes(path));
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"ikd: 无法读取镜像 '{path}': {ex.Message}");
+            return null;
+        }
     }
 
     /// <summary>打印诊断；返回 true 表示没有错误。</summary>
@@ -276,14 +337,14 @@ $"""
 ikd {Version} — ikd 编译器 / 虚拟机
 
 用法:
-  ikd run <file.ikd> [-- args...]   运行程序
-  ikd build <file.ikd> [-o out.exe] 生成可执行文件
-  ikd check <file.ikd>              只做编译检查
-  ikd disasm <file.ikd>             反汇编字节码
-  ikd new <dir>                     生成示例项目
-  ikd repl                          交互式求值
-  ikd version                       显示版本
-  ikd help                          显示本帮助
+  ikd run <file.ikd|file.ikdb> [-- args...]  运行程序或镜像
+  ikd build <file.ikd|file.ikdb> [-o out.exe] 生成可执行文件
+  ikd check <file.ikd>                       只做编译检查
+  ikd disasm <file.ikd|file.ikdb>            反汇编字节码
+  ikd new <dir>                              生成示例项目
+  ikd repl                                   交互式求值
+  ikd version                                显示版本
+  ikd help                                   显示本帮助
 """);
     }
 }
