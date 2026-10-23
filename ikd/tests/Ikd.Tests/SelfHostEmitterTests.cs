@@ -27,6 +27,10 @@ public static class SelfHostEmitterTests
 
     /// <summary>用 ikd 版编译器把 source 编译成镜像字节。</summary>
     private static byte[] CompileWithIkd(string sourcePath, out string log)
+        => CompileWithImage(SelfHostImage(), sourcePath, out log);
+
+    /// <summary>用指定编译器镜像（运行在 C# VM 上）把 source 编译成镜像字节。</summary>
+    private static byte[] CompileWithImage(ProgramImage compiler, string sourcePath, out string log)
     {
         string outPath = Path.Combine(Path.GetTempPath(),
             "ikd-emit-" + Guid.NewGuid().ToString("N") + ".ikdb");
@@ -37,7 +41,7 @@ public static class SelfHostEmitterTests
         Console.SetError(buf);
         try
         {
-            int code = new Vm(SelfHostImage()).Run(
+            int code = new Vm(compiler).Run(
                 new[] { "compile", sourcePath, outPath });
             Assert.Equal(0, code, "ikd 编译器运行失败:\n" + buf);
         }
@@ -142,5 +146,33 @@ public static class SelfHostEmitterTests
         for (int i = 0; i < cs.Length; i++)
             if (cs[i] != sh[i])
                 Assert.True(false, $"app.ikd 镜像第 {i} 字节不一致\n" + log);
+    }
+
+    [Test]
+    public static void SelfCompilesFixedPoint()
+    {
+#if DEBUG
+        // Debug VM 上 ikd 编译器自编译要 20+ 分钟，日常开发不跑；
+        // Release（build.ps1 流水线）执行 stage1==stage2。
+        Console.WriteLine("SKIP（Debug）：自举不动点仅在 Release 执行；完整三段验证用 selfhost\\verify.ps1");
+#else
+        // Stage 3：ikd 编译器编译自己的源码，产物与 C# 编译器逐字节一致。
+        // gen2 与 gen1 逐字节一致 → 行为完全一致 → gen2 再编自己必然得到
+        // 同一镜像（stage2==stage3，由 selfhost/verify.ps1 完整验证）。
+        string main = Path.Combine(Root(), "selfhost", "main.ikd");
+
+        byte[] gen1 = CompileWithCSharp(main);
+        byte[] gen2 = CompileWithImage(SelfHostImage(), main, out string log2);
+        AssertBytesEqual(gen1, gen2, "stage1 vs stage2（C# 编译器 vs ikd 编译器）", log2);
+#endif
+    }
+
+    private static void AssertBytesEqual(byte[] a, byte[] b, string what, string log)
+    {
+        if (a.Length != b.Length)
+            Assert.True(false, $"{what}: 长度不一致 {a.Length} != {b.Length}\n" + log);
+        for (int i = 0; i < a.Length; i++)
+            if (a[i] != b[i])
+                Assert.True(false, $"{what}: 第 {i} 字节不一致（a={a[i]} b={b[i]}）\n" + log);
     }
 }

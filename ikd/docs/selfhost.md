@@ -37,6 +37,7 @@ ikd run out.ikdb
 | `SelfHostLexerTests` | 16 个示例 + 10 组样例片段的 token 流与错误计数，和 C# 词法器完全一致 |
 | `SelfHostParserTests` | 示例与错误片段解析后的诊断序列（错误码/行/列/长度）完全一致 |
 | `SelfHostEmitterTests` | 每个示例与自举源模块的 IKDB 镜像与 C# 编译器**逐字节一致**；运行时输出一致 |
+| `SelfCompilesFixedPoint` | Stage 3 固化为回归测试：ikd 编译器编译 `selfhost/main.ikd` 与 C# 编译器逐字节一致（stage1==stage2）。仅 Release 执行（Debug VM 上自编译 20+ 分钟）；stage2==stage3 完整不动点由 verify.ps1 验证 |
 
 完整验收（含自举不动点与 exe 打包，约十几分钟）：
 
