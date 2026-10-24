@@ -58,6 +58,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File selfhost\verify.ps1
 5. **Stage 4**：自举打包 exe —— 完成：
    `main.ikd exe hello.ikd hello.exe dist/ikd.exe` 产出独立可执行文件
    （stored deflate + `IKDX` 尾块），运行输出与宿主一致。
+6. **Stage 5**：自产发布级编译器 —— 完成：
+   `stage2.ikdb exe selfhost/main.ikd dist/ikd-self.exe dist/ikd.exe`
+   用 ikd 编译器自己把 ikd 编译器打包成 `dist\ikd-self.exe`（带 `compile`
+   / `parse` / `tokens` / `exe` 子命令）。验收项：其编译 box.ikd 与 C#
+   编译器镜像逐字节一致；其编译 `selfhost/main.ikd` 与 stage1 逐字节
+   一致（不动点经打包 exe 成立）；其打包 hello.exe 可独立运行。
+   注意：`build.ps1` 会重建 `dist`，`ikd-self.exe` 由 `verify.ps1` 重新生成。
 
 ## 性能
 

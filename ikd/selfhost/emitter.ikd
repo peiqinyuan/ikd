@@ -3496,21 +3496,32 @@ fn writeTypeDesc(buf, td) {
 
 fn deflateStored(data) {
     let buf = Buf();
-    // BFINAL=1, BTYPE=00 (stored)
-    buf.u8(1);  // 位：BFINAL=1, BTYPE=00 → 字节 = 0x01
     let n = len(data);
-    // LEN (u16 little-endian)
-    buf.u8(n % 256);
-    buf.u8((n / 256) % 256);
-    // NLEN (one's complement)
-    let nlen = 65535 - (n % 65536);
-    buf.u8(nlen % 256);
-    buf.u8((nlen / 256) % 256);
-    // 原始数据
-    var i = 0;
-    while (i < n) {
-        buf.u8(data.get(i));
-        i = i + 1;
+    // deflate stored 块：LEN/NLEN 各 16 位，单块最多 65535 字节；
+    // 超过必须分块，最后一块 BFINAL=1，其余 BFINAL=0
+    if (n == 0) {
+        buf.u8(1);   // BFINAL=1, BTYPE=00
+        buf.u8(0); buf.u8(0);        // LEN=0
+        buf.u8(255); buf.u8(255);    // NLEN=~0
+        return buf.getBytes();
+    }
+    var off = 0;
+    while (off < n) {
+        var chunk = n - off;
+        if (chunk > 65535) { chunk = 65535; }
+        let final = if (off + chunk >= n) { 1 } else { 0 };
+        buf.u8(final);               // BFINAL + BTYPE=00
+        buf.u8(chunk % 256);         // LEN (u16 LE)
+        buf.u8((chunk / 256) % 256);
+        let nlen = 65535 - chunk;    // NLEN (one's complement)
+        buf.u8(nlen % 256);
+        buf.u8((nlen / 256) % 256);
+        var i = 0;
+        while (i < chunk) {
+            buf.u8(data.get(off + i));
+            i = i + 1;
+        }
+        off = off + chunk;
     }
     return buf.getBytes();
 }
