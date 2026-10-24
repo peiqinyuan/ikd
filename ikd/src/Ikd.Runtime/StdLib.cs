@@ -576,6 +576,11 @@ public static class StdLib
         foreach (var (name, arity, fn) in Http.Members)
             http.Members[name] = Value.OfRef(new IkdNativeFn(name, arity, fn));
         ModuleMap["std.http"] = http;
+
+        var cxf = new NativeModule("colourfulX");
+        foreach (var (name, arity, fn) in ColourfulX.Members)
+            cxf.Members[name] = Value.OfRef(new IkdNativeFn("cx." + name, arity, fn));
+        ModuleMap["std.colourfulX"] = cxf;
     }
 
     private static IkdNativeFn MathFn(string name, int arity, Func<Value[], double> f)

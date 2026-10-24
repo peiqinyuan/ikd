@@ -1,0 +1,30 @@
+// examples/colourfulx.ikd — std.colourfulX 第一步：弹出窗口
+// 窗口 600ms 后自动关闭（autoClose），无需人工干预；无桌面环境优雅跳过。
+
+import "std.colourfulX" as cx;
+
+fn main(args) {
+    // 1. 无交互弹窗（只在人工运行时演示，流水线里不调用——messageBox 会阻塞等点击）
+    //    cx.messageBox("colourfulX", "你好，图形世界！", "info");
+
+    // 2. 创建窗口：640x420，定时自动关闭
+    var w = 0;
+    try {
+        w = cx.create("colourfulX — 弹出窗口演示", 640, 420);
+    } catch e {
+        println("无桌面环境，跳过窗口演示（" + toStr(e) + "）");
+        return 0;
+    }
+    println("窗口已创建");
+
+    cx.setTitle(w, "colourfulX — 600ms 后自动关闭");
+    cx.autoClose(w, 600);
+
+    // 3. 消息泵：所有窗口关闭后 pump() 返回 false（轮数依赖时序，不打印）
+    while (cx.pump()) {
+        cx.sleepMs(10);
+    }
+    println("窗口已关闭");
+    println(toStr(cx.pump()));
+    return 0;
+}

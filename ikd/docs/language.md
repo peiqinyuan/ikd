@@ -402,6 +402,7 @@ println(chr(65) + chr(66))   // AB
 | `std.map` | `new` |
 | `std.errors` | `runtimeError` `valueError` `typeError` |
 | `std.http` | `request` `get` `post` `put` `patch` `delete` `head` `options` `getJson` `postJson` `header` `query` `encodeForm` `decodeForm` `jsonEncode` `jsonDecode` |
+| `std.colourfulX` | `messageBox` `create` `pump` `close` `autoClose` `setTitle` `alive` `sleepMs` |
 
 ### std.io
 
@@ -603,6 +604,44 @@ if (!r.get("ok")) {
 } else {
     println(toStr(r.get("status")) + "，" + toStr(len(r.get("body"))) + " 字节");
 }
+```
+
+### std.colourfulX
+
+图形库（第一步：弹出窗口）。零第三方依赖，直接走 Win32；仅 Windows 可用，无桌面会话（如纯服务环境）下 `create` 抛 `WindowError`。
+
+| 函数 | 说明 |
+|---|---|
+| `messageBox(title, text, icon?)` | **模态弹窗**，阻塞直到用户点确定；`icon`: `"info"`（默认）/ `"warning"` / `"error"` / `"question"`；返回按钮 `Int` |
+| `create(title, width, height)` | 创建并显示顶层窗口（可调大小边框），返回句柄 `Int`；宽高须在 `1..32767` |
+| `pump()` | 处理一轮窗口消息（不阻塞）；**还有存活窗口返回 `true`，全部关闭返回 `false`** |
+| `close(handle)` | 关闭窗口；活着 `true`，已关闭 `false` |
+| `autoClose(handle, ms)` | `ms` 毫秒后自动关闭（`1..3600000`），提示框 / 冒烟测试用 |
+| `setTitle(handle, title)` | 改窗口标题 |
+| `alive()` | 是否还有存活窗口 |
+| `sleepMs(ms)` | 休眠（`0..60000`），帧循环里配合 `pump` 控制节奏 |
+
+约定与错误：
+
+- 窗口必须在**创建它的线程**上 `pump`；ikd 程序单线程，直接写 `while (cx.pump()) { ... }` 主循环即可。
+- 句柄是 `Int`；非 `Int` 句柄抛 `TypeError`，句柄为 0 / 已关闭 / 越界抛 `ValueError`。
+- 桌面层面失败（注册类 / 创建窗口失败）抛 `WindowError`。
+
+```ikd
+import "std.colourfulX" as cx;
+
+// 阻塞弹窗（点确定才继续）
+cx.messageBox("colourfulX", "你好，图形世界！", "info");
+
+// 窗口主循环
+let w = cx.create("演示", 640, 420);
+cx.autoClose(w, 1000);               // 1 秒后自动关闭（可省）
+while (cx.pump()) {
+    cx.sleepMs(16);                  // ~60 FPS 的节奏
+}
+```
+
+见 `examples/colourfulx.ikd`（窗口 600ms 自动关闭，流水线可无人值守运行）。
 ```
 
 见 `examples/http.ikd`。
