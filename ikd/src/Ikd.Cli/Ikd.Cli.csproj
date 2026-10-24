@@ -9,8 +9,8 @@
     <RootNamespace>Ikd.Cli</RootNamespace>
     <AssemblyName>ikd</AssemblyName>
     <AssemblyTitle>ikd programming language compiler and VM</AssemblyTitle>
-    <Version>0.1.0</Version>
-    <InformationalVersion>0.1.0</InformationalVersion>
+    <Version>0.0.3</Version>
+    <InformationalVersion>0.0.3</InformationalVersion>
     <InvariantGlobalization>true</InvariantGlobalization>
     <Description>ikd language compiler / VM</Description>
   </PropertyGroup>
