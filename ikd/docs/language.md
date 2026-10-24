@@ -620,12 +620,32 @@ if (!r.get("ok")) {
 | `setTitle(handle, title)` | 改窗口标题 |
 | `alive()` | 是否还有存活窗口 |
 | `sleepMs(ms)` | 休眠（`0..60000`），帧循环里配合 `pump` 控制节奏 |
+| `beginPaint(handle)` | 取绘制上下文（`Int`），选中 stock 笔刷 / 画笔 / GUI 字体，背景透明 |
+| `setColor(p, color)` | 设置当前颜色，**`0xRRGGBB`**（Int），同时作用于填充 / 画笔 / 文字 |
+| `fillRect(p, x, y, w, h)` | 实心矩形（用当前填充色）；宽或高 ≤0 跳过不报错 |
+| `drawText(p, x, y, text)` | 画文字（左上角坐标，透明背景） |
+| `drawLine(p, x1, y1, x2, y2)` | 画线（用当前画笔色） |
+| `endPaint(p)` | 释放绘制上下文；重复释放 / 对已释放上下文绘图抛 `ValueError` |
+| `invalidate(handle)` | 触发一次窗口重绘 |
+| `onClose(handle, fn)` | 注册关闭回调 `fn(ev)`；回调返回 `false` 可**拦截关闭**（"确认退出"） |
+| `onKey(handle, fn)` | 键盘按下 `fn(vk)`（虚拟键码：27=Esc、13=Enter、32=空格、37..40=方向键） |
+| `onChar(handle, fn)` | 字符输入 `fn(code)`（WM_CHAR） |
+| `onMouse(handle, fn)` | 鼠标 `fn(ev)`；`ev` 是 Map：`x` `y` `button`（0 无/1 左/2 右/3 中）`action`（`"move"`/`"down"`/`"up"`） |
+| `requestClose(handle)` | 程序化请求关闭（等价点 X），走 `WM_CLOSE`、可被 `onClose` 拦截 |
+| `rgb(r, g, b)` | 三分量（各 `0..255`）→ `0xRRGGBB` 颜色 `Int` |
+| `hex("#FF8800")` | 十六进制串（`#` 可省、支持 3 位简写 `#F80`）→ 颜色 `Int`；非法抛 `ValueError` |
+| `components(color)` | 颜色 → `[r, g, b]` |
+| `red(c)` / `green(c)` / `blue(c)` | 取单个分量（`0..255`） |
 
 约定与错误：
 
 - 窗口必须在**创建它的线程**上 `pump`；ikd 程序单线程，直接写 `while (cx.pump()) { ... }` 主循环即可。
 - 句柄是 `Int`；非 `Int` 句柄抛 `TypeError`，句柄为 0 / 已关闭 / 越界抛 `ValueError`。
 - 桌面层面失败（注册类 / 创建窗口失败）抛 `WindowError`。
+- 绘制是**立即模式**（`GetDC`）：窗口被系统重绘（移动 / 遮挡 / resize）后内容会丢，帧循环每帧重画即可；`invalidate` 可主动触发一次重绘。
+- 颜色统一 `0xRRGGBB`（如 `0xE74C3C` 红、`0x2ECC71` 绿），越界（`<0` 或 `>0xFFFFFF`）抛 `ValueError`。
+- 事件回调在 `pump()` 期间触发；回调里抛出的异常会被吞掉（不会崩程序，但中断本次分发）；**回调里不要再调 `pump`**。
+- 常用调色板常量：`cx.RED` `cx.ORANGE` `cx.YELLOW` `cx.GREEN` `cx.TEAL` `cx.BLUE` `cx.PURPLE` `cx.PINK` `cx.WHITE` `cx.BLACK` `cx.GRAY` `cx.DARK`。
 
 ```ikd
 import "std.colourfulX" as cx;
@@ -633,10 +653,20 @@ import "std.colourfulX" as cx;
 // 阻塞弹窗（点确定才继续）
 cx.messageBox("colourfulX", "你好，图形世界！", "info");
 
-// 窗口主循环
+// 窗口主循环 + 绘制 + 事件
 let w = cx.create("演示", 640, 420);
+cx.onKey(w, |vk| { if (vk == 27) { cx.requestClose(w); } return 0; });
+cx.onClose(w, |ev| true);
 cx.autoClose(w, 1000);               // 1 秒后自动关闭（可省）
+var frame = 0;
 while (cx.pump()) {
+    let p = cx.beginPaint(w);
+    cx.setColor(p, cx.BLUE);
+    cx.fillRect(p, 20 + frame % 200, 40, 100, 60);
+    cx.setColor(p, cx.hex("#2C3E50"));
+    cx.drawText(p, 20, 130, "colourfulX " + toStr(frame));
+    cx.endPaint(p);
+    frame += 1;
     cx.sleepMs(16);                  // ~60 FPS 的节奏
 }
 ```

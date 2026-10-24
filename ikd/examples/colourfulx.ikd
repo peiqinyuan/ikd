@@ -1,4 +1,4 @@
-// examples/colourfulx.ikd — std.colourfulX 第一步：弹出窗口
+// examples/colourfulx.ikd — std.colourfulX 演示：弹出窗口 + 绘制
 // 窗口 600ms 后自动关闭（autoClose），无需人工干预；无桌面环境优雅跳过。
 
 import "std.colourfulX" as cx;
@@ -21,8 +21,34 @@ fn main(args) {
     cx.autoClose(w, 600);
 
     // 3. 消息泵：所有窗口关闭后 pump() 返回 false（轮数依赖时序，不打印）
+    //    每帧重画：调色板色条 + 灰度渐变 + 文字 + 线条（输出确定性，不打印帧号）
+    var frame = 0;
     while (cx.pump()) {
-        cx.sleepMs(10);
+        let p = cx.beginPaint(w);
+        // 顶部：调色板 6 色条（cx.RED / cx.ORANGE / …）
+        var palette = [cx.RED, cx.ORANGE, cx.YELLOW, cx.GREEN, cx.BLUE, cx.PURPLE];
+        var i = 0;
+        while (i < 6) {
+            cx.setColor(p, palette[i]);
+            cx.fillRect(p, 20 + i * 100, 40, 100, 60);
+            i += 1;
+        }
+        // 中部：灰度渐变（cx.rgb 三分量相等）
+        i = 0;
+        while (i < 16) {
+            let g = i * 16;
+            cx.setColor(p, cx.rgb(g, g, g));
+            cx.fillRect(p, 20 + i * 38, 130, 38, 40);
+            i += 1;
+        }
+        // 文字与线条
+        cx.setColor(p, cx.hex("#2C3E50"));
+        cx.drawText(p, 20, 200, "colourfulX: 弹出窗口 + 绘制 + 事件 + 颜色");
+        cx.setColor(p, cx.TEAL);
+        cx.drawLine(p, 20, 240, 620, 240 + frame % 20);
+        cx.endPaint(p);
+        frame += 1;
+        cx.sleepMs(16);
     }
     println("窗口已关闭");
     println(toStr(cx.pump()));

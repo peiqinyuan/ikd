@@ -580,6 +580,8 @@ public static class StdLib
         var cxf = new NativeModule("colourfulX");
         foreach (var (name, arity, fn) in ColourfulX.Members)
             cxf.Members[name] = Value.OfRef(new IkdNativeFn("cx." + name, arity, fn));
+        foreach (var (name, val) in ColourfulX.Constants)
+            cxf.Members[name] = val;
         ModuleMap["std.colourfulX"] = cxf;
     }
 
