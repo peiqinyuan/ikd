@@ -85,8 +85,8 @@ public static class ColourfulXTests
         AssertWindowCase("closed true\nfalse\n",
             "    cx.autoClose(w, 200);\n" +
             "    var n = 0;\n" +
-            "    while (cx.pump()) { n += 1; cx.sleepMs(10); }\n" +
-            "    println(\"closed \" + toStr(n > 0));\n" +
+            "    while (cx.pump()) { n += 1; cx.sleepMs(10); if (n > 60) { break; } }\n" +
+            "    println(\"closed \" + toStr(cx.alive() == false));\n" +
             "    println(toStr(cx.pump()));\n");
     }
 
@@ -202,23 +202,45 @@ public static class ColourfulXTests
     }
 
     [Test]
-    public static void EndPaintDoubleReleaseThrows()
+    public static void EndPaintTwiceIsFlush()
     {
-        AssertWindowCase("抛了\n",
+        // 双缓冲语义：endPaint 是"贴屏"不是"释放"，幂等不抛
+        AssertWindowCase("ok\n",
             "    let p = cx.beginPaint(w);\n" +
             "    cx.endPaint(p);\n" +
-            "    try { cx.endPaint(p); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
+            "    cx.endPaint(p);\n" +
+            "    println(\"ok\");\n" +
             "    cx.close(w);\n");
     }
 
     [Test]
-    public static void DrawOnReleasedContextThrows()
+    public static void DrawOnBogusContextThrows()
     {
-        AssertWindowCase("抛了\n抛了\n",
+        // 陌生句柄抛错；对真实上下文在 endPaint 之后继续画（缓冲常驻）不抛
+        AssertWindowCase("抛了\nok\n",
             "    let p = cx.beginPaint(w);\n" +
+            "    try { cx.fillRect(99999, 0, 0, 10, 10); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    cx.endPaint(p);\n" +
-            "    try { cx.fillRect(p, 0, 0, 10, 10); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
-            "    try { cx.setColor(p, 0xFF0000); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
+            "    cx.setColor(p, 0xFF0000);   // endPaint 后缓冲仍在，可继续画\n" +
+            "    cx.fillRect(p, 0, 0, 10, 10);\n" +
+            "    println(\"ok\");\n" +
+            "    cx.close(w);\n");
+    }
+
+    [Test]
+    public static void PaintContextIsHandle()
+    {
+        // 绘制上下文即窗口句柄：beginPaint 幂等，resize 后依然有效
+        AssertWindowCase("true\ntrue\nok\n",
+            "    let p1 = cx.beginPaint(w);\n" +
+            "    let p2 = cx.beginPaint(w);\n" +
+            "    println(toStr(p1 == p2));\n" +
+            "    println(toStr(p1 == w));\n" +
+            "    cx.setSize(w, 500, 400);\n" +
+            "    cx.setColor(p1, cx.GREEN);   // 旧上下文在 resize 后仍可用\n" +
+            "    cx.fillRect(p1, 0, 0, 50, 50);\n" +
+            "    cx.endPaint(p1);\n" +
+            "    println(\"ok\");\n" +
             "    cx.close(w);\n");
     }
 
@@ -324,6 +346,81 @@ public static class ColourfulXTests
             "    try { cx.onKey(w, \"x\"); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    cx.close(w);\n" +
             "    try { cx.onMouse(w, |ev| 0); println(\"没抛\"); } catch e { println(\"抛了\"); }\n");
+    }
+
+    // ---------------- 窗口几何 / onResize / onPaint ----------------
+
+    [Test]
+    public static void SizeRoundTrip()
+    {
+        // setSize 按 AdjustWindowRect 折算，客户区精确等于设定值
+        AssertWindowCase("400 300\n",
+            "    cx.setSize(w, 400, 300);\n" +
+            "    let s = cx.getSize(w);\n" +
+            "    println(toStr(s.get(\"width\")) + \" \" + toStr(s.get(\"height\")));\n" +
+            "    cx.close(w);\n");
+    }
+
+    [Test]
+    public static void MoveAndPosition()
+    {
+        AssertWindowCase("true\n",
+            "    cx.move(w, 100, 80);\n" +
+            "    let p = cx.getPosition(w);\n" +
+            "    println(toStr(p.get(\"x\") == 100 && p.get(\"y\") == 80));\n" +
+            "    cx.close(w);\n");
+    }
+
+    [Test]
+    public static void GeometryValidation()
+    {
+        AssertOut("抛了\n抛了\n抛了\n",
+            Import +
+            "fn main(args) {\n" +
+            "    try { cx.setSize(12345, 100, 100); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
+            "    try { cx.getSize(\"x\"); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
+            "    try { cx.move(12345, 0, 0); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
+            "    return 0;\n}");
+    }
+
+    [Test]
+    public static void OnResizeCallback()
+    {
+        // SetWindowPos 同步发 WM_SIZE：setSize 返回前回调已执行
+        AssertWindowCase("500 400\n",
+            "    var got = \"\";\n" +
+            "    cx.onResize(w, fn(cw, ch) { got = toStr(cw) + \" \" + toStr(ch); return 0; });\n" +
+            "    cx.setSize(w, 500, 400);\n" +
+            "    println(got);\n" +
+            "    cx.close(w);\n");
+    }
+
+    [Test]
+    public static void OnPaintCallback()
+    {
+        // invalidate → WM_PAINT 入队 → pump 分发 → 回调执行
+        AssertWindowCase("1\n",
+            "    var painted = 0;\n" +
+            "    cx.onPaint(w, fn(ev) {\n" +
+            "        painted = 1;\n" +
+            "        let p = cx.beginPaint(w);\n" +
+            "        cx.endPaint(p);\n" +
+            "        return 0;\n" +
+            "    });\n" +
+            "    cx.invalidate(w);\n" +
+            "    cx.pump();\n" +
+            "    println(toStr(painted));\n" +
+            "    cx.close(w);\n");
+    }
+
+    [Test]
+    public static void OnResizeCallbackParams()
+    {
+        // 回调必须是函数；对已关窗口注册抛错
+        AssertWindowCase("抛了\n抛了\n",
+            "    try { cx.onResize(w, 42); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
+            "    cx.close(w);\n" +
+            "    try { cx.onPaint(w, |ev| 0); println(\"没抛\"); } catch e { println(\"抛了\"); }\n");
     }
 
     // ---------------- 颜色工具（无窗口依赖） ----------------

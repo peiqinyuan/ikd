@@ -140,6 +140,9 @@ let PRELUDE = {
     "writeBytes": "writeBytes", "ord": "ord", "chr": "chr",
     "range": "range", "assert": "assert",
     "List": "List", "Map": "Map", "Box": "Box",
+    "ptr.of": "ptr.of", "ptr.field": "ptr.field", "ptr.get": "ptr.get", "ptr.set": "ptr.set",
+    "ptr.add": "ptr.add", "ptr.sub": "ptr.sub", "ptr.diff": "ptr.diff",
+    "ptr.cast": "ptr.cast",
 };
 
 // ================================================================
@@ -2417,6 +2420,30 @@ class Emitter {
 
     fn emitCall(call) {
         let argc = len(call.args);
+
+        // ptr.xxx(...) → 原生函数直调（ptr 是原生命名空间，不是模块）
+        if (typeOf(call.callee) == "MemberExpr") {
+            let ptrCall = call.callee;
+            if (typeOf(ptrCall.target) == "NameExpr" && ptrCall.target.name == "ptr" && ptrCall.nullSafe == false) {
+                let key = "ptr." + ptrCall.memberName;
+                if (PRELUDE.has(key)) {
+                    let symP = this.lookupValue(this.ctx, "ptr");
+                    let upP = this.resolveUpvalue(this.ctx, "ptr");
+                    if (symP == null && upP < 0 && !this.globals.has("ptr") && !this.types.has("ptr")) {
+                        this.pushU32(OP_LOAD_NATIVE, this.nativeIdx(PRELUDE.get(key)));
+                        var pai = 0;
+                        while (pai < argc) {
+                            this.emitExpression(call.args.get(pai));
+                            pai = pai + 1;
+                        }
+                        this.emitOp(OP_CALL);
+                        this.emitU8(argc);
+                        this.d(-argc);
+                        return;
+                    }
+                }
+            }
+        }
 
         // prelude 直调
         if (typeOf(call.callee) == "NameExpr") {

@@ -1,4 +1,4 @@
-// examples/colourfulx.ikd — std.colourfulX 演示：弹出窗口 + 绘制
+// examples/colourfulx.ikd — std.colourfulX 演示：窗口 + 双缓冲绘制 + 几何 + 事件 + 颜色
 // 窗口 600ms 后自动关闭（autoClose），无需人工干预；无桌面环境优雅跳过。
 
 import "std.colourfulX" as cx;
@@ -20,7 +20,15 @@ fn main(args) {
     cx.setTitle(w, "colourfulX — 600ms 后自动关闭");
     cx.autoClose(w, 600);
 
-    // 3. 消息泵：所有窗口关闭后 pump() 返回 false（轮数依赖时序，不打印）
+    // 3. 事件 + 几何：注册 resize/paint 回调，演示 setSize / getSize
+    //    （setSize 同步触发 onResize；二者回调返回值都被忽略）
+    cx.onResize(w, fn(cw, ch) { return 0; });
+    cx.onPaint(w, fn(ev) { return 0; });
+    cx.setSize(w, 660, 440);
+    let sz = cx.getSize(w);
+    println("客户区 " + toStr(sz.get("width")) + "x" + toStr(sz.get("height")));
+
+    // 4. 消息泵：所有窗口关闭后 pump() 返回 false（轮数依赖时序，不打印）
     //    每帧重画：调色板色条 + 灰度渐变 + 文字 + 线条（输出确定性，不打印帧号）
     var frame = 0;
     while (cx.pump()) {

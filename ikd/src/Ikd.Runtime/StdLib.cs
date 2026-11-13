@@ -110,14 +110,15 @@ public static class StdLib
                 throw new IkdRuntimeException("AssertionError", a[1].ToStr());
             return Value.Null;
         });
-        // Ptr<T>：指针（&x / *p / p±n）
-        AddNative("ptr.of", 3, (_, a) => Value.OfRef(PtrOf(a[0].AsRef as TypeDesc ?? throw new IkdRuntimeException("TypeError", "ptr.of 第一个参数必须是类型描述"), a[1].AsRef, a[2].AsLong)));
+        // Ptr<T>：指针原语（可指向列表元素 / 对象字段 / 局部变量单元）
+        AddNative("ptr.of", 3, (_, a) => Value.OfRef(PtrOf(ToElementType(a[0], a[1].AsRef, a[2].AsLong), a[1].AsRef, a[2].AsLong)));
+        AddNative("ptr.field", 2, (_, a) => Value.OfRef(PtrField(a[0], a[1])));
         AddNative("ptr.get", 1, (_, a) => PtrGet(a[0]));
         AddNative("ptr.set", 2, (_, a) => PtrSet(a[0], a[1]));
         AddNative("ptr.add", 2, (_, a) => Value.OfRef(PtrOffset(a[0], a[1].AsLong)));
         AddNative("ptr.sub", 2, (_, a) => Value.OfRef(PtrOffset(a[0], -a[1].AsLong)));
         AddNative("ptr.diff", 2, (_, a) => Value.Of(PtrDiff(a[0], a[1])));
-        AddNative("ptr.cast", 2, (_, a) => Value.OfRef(PtrCast(a[0].AsRef as TypeDesc ?? throw new IkdRuntimeException("TypeError", "ptr.cast 第一个参数必须是类型描述"), a[1])));
+        AddNative("ptr.cast", 2, (_, a) => Value.OfRef(PtrCast(ToElementType(a[0], null, 0), a[1])));
         // List() / List(1, 2, 3)
         AddNative("List", -1, (_, a) => Value.OfRef(new IkdList(a)));
         // Map() / Map("k", v, "k2", v2)
@@ -163,6 +164,79 @@ public static class StdLib
     private static IkdPtr AsPtr(Value v) => v.AsRef is IkdPtr p
         ? p
         : throw new IkdRuntimeException("TypeError", $"此处需要指针，但读到 {TypeNameOf(v)}");
+
+    /// <summary>从运行时值推断元素类型（用于 ptr.of / ptr.field 的省写形式）。</summary>
+    private static TypeDesc ElementTypeOf(Value v) => v.Kind switch
+    {
+        ValueKind.Int => new TypeDesc { Kind = TypeDesc.TypeDescKind.Int },
+        ValueKind.Float => new TypeDesc { Kind = TypeDesc.TypeDescKind.Float },
+        ValueKind.Bool => new TypeDesc { Kind = TypeDesc.TypeDescKind.Bool },
+        ValueKind.Null => new TypeDesc { Kind = TypeDesc.TypeDescKind.Any },
+        ValueKind.Ref when v.AsRef is IkdString => new TypeDesc { Kind = TypeDesc.TypeDescKind.Str },
+        ValueKind.Ref when v.AsRef is IkdList => new TypeDesc { Kind = TypeDesc.TypeDescKind.List },
+        ValueKind.Ref when v.AsRef is IkdMap => new TypeDesc { Kind = TypeDesc.TypeDescKind.Map },
+        ValueKind.Ref when v.AsRef is IkdBox => new TypeDesc { Kind = TypeDesc.TypeDescKind.Box },
+        ValueKind.Ref when v.AsRef is IkdPtr => new TypeDesc { Kind = TypeDesc.TypeDescKind.Ptr, Args = new[] { new TypeDesc { Kind = TypeDesc.TypeDescKind.Any } } },
+        ValueKind.Ref when v.AsRef is IkdInstance i => new TypeDesc { Kind = TypeDesc.TypeDescKind.Class, Resolved = i.Class },
+        _ => new TypeDesc { Kind = TypeDesc.TypeDescKind.Any },
+    };
+
+    /// <summary>ptr.of / ptr.cast 的元素类型参数：接受 TypeDesc、类型标记（Int）或类型名（Str）。</summary>
+    private static TypeDesc ToElementType(Value tag, object? target, long index)
+    {
+        if (tag.Kind == ValueKind.Ref && tag.AsRef is TypeDesc td) return td;
+
+        string? name = tag.Kind == ValueKind.Int
+            ? TagName((int)tag.AsLong)
+            : tag.Kind == ValueKind.Ref && tag.AsRef is IkdString s ? s.Value : null;
+        if (name is not null)
+        {
+            var byName = TypeDescFromName(name);
+            if (byName.Kind != TypeDesc.TypeDescKind.Any) return byName;
+        }
+
+        return ElementTypeOf(target switch
+        {
+            IkdList l when index >= 0 && index < l.Items.Count => l.Items[(int)index],
+            IkdInstance inst when index >= 0 && index < inst.Fields.Length => inst.Fields[(int)index],
+            _ => Value.Null,
+        });
+    }
+
+    private static string TagName(int tag) => tag switch
+    {
+        0 => "Int", 1 => "Float", 2 => "Str", 3 => "Bool", 4 => "Null", 6 => "Any",
+        11 => "List", 12 => "Map", 13 => "Fn", 15 => "Box", 16 => "Ptr",
+        _ => "",
+    };
+
+    private static TypeDesc TypeDescFromName(string name) => name switch
+    {
+        "Int" => new TypeDesc { Kind = TypeDesc.TypeDescKind.Int },
+        "Float" => new TypeDesc { Kind = TypeDesc.TypeDescKind.Float },
+        "Str" => new TypeDesc { Kind = TypeDesc.TypeDescKind.Str },
+        "Bool" => new TypeDesc { Kind = TypeDesc.TypeDescKind.Bool },
+        "Null" => new TypeDesc { Kind = TypeDesc.TypeDescKind.Null },
+        "Any" => new TypeDesc { Kind = TypeDesc.TypeDescKind.Any },
+        "List" => new TypeDesc { Kind = TypeDesc.TypeDescKind.List },
+        "Map" => new TypeDesc { Kind = TypeDesc.TypeDescKind.Map },
+        "Fn" => new TypeDesc { Kind = TypeDesc.TypeDescKind.Fn },
+        "Box" => new TypeDesc { Kind = TypeDesc.TypeDescKind.Box },
+        "Ptr" => new TypeDesc { Kind = TypeDesc.TypeDescKind.Ptr, Args = new[] { new TypeDesc { Kind = TypeDesc.TypeDescKind.Any } } },
+        _ => new TypeDesc { Kind = TypeDesc.TypeDescKind.Any },
+    };
+
+    /// <summary>ptr.field(obj, "x")：指向对象字段。</summary>
+    private static IkdPtr PtrField(Value target, Value name)
+    {
+        if (target.AsRef is not IkdInstance inst)
+            throw new IkdRuntimeException("TypeError", $"ptr.field 需要对象，实得 {TypeNameOf(target)}");
+        string nm = name.ToStr();
+        int fi = Array.IndexOf(inst.Class.FieldNames, nm);
+        if (fi < 0)
+            throw new IkdRuntimeException("AttributeError", $"{inst.Class.Name} 没有字段 {nm}");
+        return new IkdPtr { ElementType = ElementTypeOf(inst.Fields[fi]), Target = inst, Index = fi };
+    }
 
     private static IkdPtr PtrOf(TypeDesc? elementType, object? target, long index)
     {

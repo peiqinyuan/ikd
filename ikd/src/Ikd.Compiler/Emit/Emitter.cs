@@ -142,6 +142,14 @@ public sealed partial class Emitter
         ["List"] = "List",
         ["Map"] = "Map",
         ["Box"] = "Box",
+        ["ptr.of"] = "ptr.of",
+        ["ptr.field"] = "ptr.field",
+        ["ptr.get"] = "ptr.get",
+        ["ptr.set"] = "ptr.set",
+        ["ptr.add"] = "ptr.add",
+        ["ptr.sub"] = "ptr.sub",
+        ["ptr.diff"] = "ptr.diff",
+        ["ptr.cast"] = "ptr.cast",
     };
 
     private readonly ProgramState _prog;

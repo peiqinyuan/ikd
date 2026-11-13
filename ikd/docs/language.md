@@ -25,6 +25,7 @@
 | `List<T>` | 列表 |
 | `Map<K, V>` | 映射 |
 | `Box` | 限容容器，容量按字节计：`Box(len, wid, hei)` |
+| `Ptr<T>` | 指针：指向列表元素 / 对象字段（见「指针」） |
 | `Fn` | 函数值 |
 
 字符串支持插值：`"你好 ${name}"`。`+` 可拼接字符串。
@@ -344,6 +345,50 @@ println(toStr(h1 != b.Hash_ENCRYPTION()));   // true：内容变了哈希就变
 
 见 `examples/box.ikd`。
 
+## 指针（Ptr）
+
+指针指向一块**可寻址的存储**：列表元素或对象字段。它不是原始内存地址，而是带元素类型标签的句柄；
+底层由运行时维护，因此容器重新分配或对象被回收后，旧指针不再有效（编译期不做逃逸分析）。
+
+```ikd
+let xs = [10, 20, 30]
+let p = ptr.of("Int", xs, 1)      // 指向 xs[1]
+println(toStr(ptr.get(p)))        // 20
+ptr.set(p, 99)                    // 写回
+println(toStr(xs.get(1)))         // 99
+
+let q = ptr.add(p, 1)             // 偏移 1 个元素
+println(toStr(ptr.get(q)))        // 30
+println(toStr(ptr.diff(q, p)))    // 1
+println(toStr(ptr.get(ptr.sub(q, 1))))   // 99
+
+class Vec2 { var x: Float; var y: Float }
+let v = Vec2()
+let px = ptr.field(v, "x")
+ptr.set(px, 1.5)
+println(toStr(v.x))               // 1.5
+```
+
+| 函数 | 说明 |
+|---|---|
+| `ptr.of(type, target, index)` | 指向 `target[index]`；`type` 写类型名（如 `"Int"`），写 `null` 时从元素当前值推断 |
+| `ptr.field(obj, name)` | 指向对象字段，元素类型从字段值推断 |
+| `ptr.get(p)` | 读；空指针抛 `NullReferenceError`，越界抛 `IndexError` |
+| `ptr.set(p, v)` | 写；`struct` 字段只读，抛 `TypeError` |
+| `ptr.add(p, n)` / `ptr.sub(p, n)` | 按元素偏移，返回新指针 |
+| `ptr.diff(a, b)` | 同一存储上的元素差；不同存储抛 `TypeError` |
+| `ptr.cast(type, p)` | 只改元素类型标签，不重新解释存储 |
+
+规则：
+
+- 空指针用 `null` 表示：`ptr.of("Int", null, 0)`；`toStr(p)` 输出 `Ptr<Int>`，空指针输出 `null`。
+- `sizeof(p)` 为 `8`；`sizeof(Ptr<T>)` 在编译期折叠为 `8`。
+- 元素类型标签只影响 `toStr` 与 `ptr.cast`，不参与类型检查（见文末「已知限制」）。
+- 指针可以读写普通局部变量无法共享的存储：两个指针指向同一元素时互相可见。
+- `List` 追加元素可能触发内部重新分配，此前取得的指针可能失效。
+
+见 `examples/pointer.ikd`。
+
 ## 宏（macro）
 
 宏在编译期把名字替换成它的体，不产生函数对象，也没有调用帧。只有两种形式：
@@ -402,7 +447,7 @@ println(chr(65) + chr(66))   // AB
 | `std.map` | `new` |
 | `std.errors` | `runtimeError` `valueError` `typeError` |
 | `std.http` | `request` `get` `post` `put` `patch` `delete` `head` `options` `getJson` `postJson` `header` `query` `encodeForm` `decodeForm` `jsonEncode` `jsonDecode` |
-| `std.colourfulX` | `messageBox` `create` `pump` `close` `autoClose` `setTitle` `alive` `sleepMs` |
+| `std.colourfulX` | `messageBox` `create` `pump` `close` `autoClose` `setTitle` `alive` `sleepMs` `beginPaint` `setColor` `fillRect` `drawText` `drawLine` `endPaint` `invalidate` `getSize` `setSize` `move` `getPosition` `onClose` `onKey` `onChar` `onMouse` `onResize` `onPaint` `requestClose` `rgb` `hex` `components` `red` `green` `blue` |
 
 ### std.io
 
@@ -606,9 +651,11 @@ if (!r.get("ok")) {
 }
 ```
 
+见 `examples/http.ikd`。
+
 ### std.colourfulX
 
-图形库（第一步：弹出窗口）。零第三方依赖，直接走 Win32；仅 Windows 可用，无桌面会话（如纯服务环境）下 `create` 抛 `WindowError`。
+图形库（窗口 / 双缓冲绘制 / 几何 / 事件回调 / 颜色工具）。零第三方依赖，直接走 Win32；仅 Windows 可用，无桌面会话（如纯服务环境）下 `create` 抛 `WindowError`。
 
 | 函数 | 说明 |
 |---|---|
@@ -625,12 +672,18 @@ if (!r.get("ok")) {
 | `fillRect(p, x, y, w, h)` | 实心矩形（用当前填充色）；宽或高 ≤0 跳过不报错 |
 | `drawText(p, x, y, text)` | 画文字（左上角坐标，透明背景） |
 | `drawLine(p, x1, y1, x2, y2)` | 画线（用当前画笔色） |
-| `endPaint(p)` | 释放绘制上下文；重复释放 / 对已释放上下文绘图抛 `ValueError` |
+| `endPaint(p)` | 把缓冲一次性贴到屏幕（**幂等**，不释放上下文）；之后仍可继续画 |
 | `invalidate(handle)` | 触发一次窗口重绘 |
+| `getSize(handle)` | 客户区尺寸，`Map{width, height}` |
+| `setSize(handle, w, h)` | 改客户区尺寸（按边框折算窗口大小），触发 `onResize` |
+| `move(handle, x, y)` | 移动窗口（屏幕坐标） |
+| `getPosition(handle)` | 窗口位置，`Map{x, y}` |
 | `onClose(handle, fn)` | 注册关闭回调 `fn(ev)`；回调返回 `false` 可**拦截关闭**（"确认退出"） |
 | `onKey(handle, fn)` | 键盘按下 `fn(vk)`（虚拟键码：27=Esc、13=Enter、32=空格、37..40=方向键） |
 | `onChar(handle, fn)` | 字符输入 `fn(code)`（WM_CHAR） |
 | `onMouse(handle, fn)` | 鼠标 `fn(ev)`；`ev` 是 Map：`x` `y` `button`（0 无/1 左/2 右/3 中）`action`（`"move"`/`"down"`/`"up"`） |
+| `onResize(handle, fn)` | 尺寸变化 `fn(w, h)`（新客户区尺寸；`setSize` 同步触发） |
+| `onPaint(handle, fn)` | 系统重绘 `fn(ev)`（移动/遮挡/`invalidate` 后触发；回调里重画并 `endPaint`） |
 | `requestClose(handle)` | 程序化请求关闭（等价点 X），走 `WM_CLOSE`、可被 `onClose` 拦截 |
 | `rgb(r, g, b)` | 三分量（各 `0..255`）→ `0xRRGGBB` 颜色 `Int` |
 | `hex("#FF8800")` | 十六进制串（`#` 可省、支持 3 位简写 `#F80`）→ 颜色 `Int`；非法抛 `ValueError` |
@@ -639,12 +692,12 @@ if (!r.get("ok")) {
 
 约定与错误：
 
-- 窗口必须在**创建它的线程**上 `pump`；ikd 程序单线程，直接写 `while (cx.pump()) { ... }` 主循环即可。
+- 窗口必须在**创建它的线程**上 `pump`；ikd 程序单线程，直接写 `while (cx.pump()) { ... }` 主循环即可。注意：只要还有任何存活窗口 `pump()` 就返回 `true`，所以**每个用完的窗口都要 `close`**。
 - 句柄是 `Int`；非 `Int` 句柄抛 `TypeError`，句柄为 0 / 已关闭 / 越界抛 `ValueError`。
 - 桌面层面失败（注册类 / 创建窗口失败）抛 `WindowError`。
-- 绘制是**立即模式**（`GetDC`）：窗口被系统重绘（移动 / 遮挡 / resize）后内容会丢，帧循环每帧重画即可；`invalidate` 可主动触发一次重绘。
-- 颜色统一 `0xRRGGBB`（如 `0xE74C3C` 红、`0x2ECC71` 绿），越界（`<0` 或 `>0xFFFFFF`）抛 `ValueError`。
+- **绘制是双缓冲**：`beginPaint` 返回的上下文就是窗口句柄（幂等），所有绘制画进每窗口的**离屏缓冲**（初始白色，随 resize 自动重建），`endPaint` 一次性贴屏。resize 后旧上下文依然有效。这消除了立即模式的闪烁。
 - 事件回调在 `pump()` 期间触发；回调里抛出的异常会被吞掉（不会崩程序，但中断本次分发）；**回调里不要再调 `pump`**。
+- 颜色统一 `0xRRGGBB`（如 `0xE74C3C` 红、`0x2ECC71` 绿），越界（`<0` 或 `>0xFFFFFF`）抛 `ValueError`。
 - 常用调色板常量：`cx.RED` `cx.ORANGE` `cx.YELLOW` `cx.GREEN` `cx.TEAL` `cx.BLUE` `cx.PURPLE` `cx.PINK` `cx.WHITE` `cx.BLACK` `cx.GRAY` `cx.DARK`。
 
 ```ikd
@@ -672,9 +725,6 @@ while (cx.pump()) {
 ```
 
 见 `examples/colourfulx.ikd`（窗口 600ms 自动关闭，流水线可无人值守运行）。
-```
-
-见 `examples/http.ikd`。
 
 ## 程序结构建议
 

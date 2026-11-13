@@ -5,13 +5,11 @@ namespace Ikd.Runtime;
 /// <summary>
 /// std.colourfulX —— ikd 图形库（Windows 桌面，零第三方依赖，纯 Win32 P/Invoke）。
 ///
-/// 第一步（弹出窗口）提供：
-///   messageBox(title, text, icon?)   模态消息框，阻塞直到用户点击；icon: "info"/"warning"/"error"/"question"
-///   create(title, width, height)     创建并显示顶层窗口，返回句柄 Int
-///   pump()                           处理一轮窗口消息；还有存活窗口返回 true，全部关闭返回 false
-///   close(handle)                    关闭窗口
-///   autoClose(handle, ms)            定时自动关闭（冒烟测试 / 提示框用）
-///   setTitle(handle, title)          改标题
+/// 窗口：messageBox / create / pump / close / autoClose / setTitle / alive / sleepMs
+/// 绘制（双缓冲）：beginPaint / setColor / fillRect / drawText / drawLine / endPaint / invalidate
+/// 几何：getSize / setSize / move / getPosition
+/// 事件：onClose / onKey / onChar / onMouse / onResize / onPaint / requestClose
+/// 颜色：rgb / hex / components / red / green / blue，以及 RED..DARK 调色板常量
 ///
 /// 约束：窗口必须在创建它的线程上 pump；ikd VM 单线程，天然满足。
 /// </summary>
@@ -25,7 +23,10 @@ public static class ColourfulX
     private static readonly WndProc WndProcDelegate = WndProcImpl;
 
     private const uint WM_DESTROY = 0x0002;
+    private const uint WM_SIZE = 0x0005;
+    private const uint WM_PAINT = 0x000F;
     private const uint WM_CLOSE = 0x0010;
+    private const uint WM_ERASEBKGND = 0x0014;
     private const uint WM_KEYDOWN = 0x0100;
     private const uint WM_CHAR = 0x0102;
     private const uint WM_MOUSEMOVE = 0x0200;
@@ -36,7 +37,6 @@ public static class ColourfulX
     private const uint WM_MBUTTONDOWN = 0x0207;
     private const uint WM_MBUTTONUP = 0x0208;
     private const uint WM_TIMER = 0x0113;
-
     private const int CW_USEDEFAULT = unchecked((int)0x80000000);
     private const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
     private const int SW_SHOWNORMAL = 1;
@@ -175,8 +175,32 @@ public static class ColourfulX
                 Fire(hwnd, "mouse", new[] { Value.OfRef(ev) });
                 return IntPtr.Zero;
             }
+            case WM_ERASEBKGND:
+                // 双缓冲自管背景（缓冲初始为白色），禁用系统擦除以消除闪烁
+                return (IntPtr)1;
+            case WM_SIZE:
+            {
+                if (wParam.ToInt64() == 1 /* SIZE_MINIMIZED */) return IntPtr.Zero;
+                long raw = lParam.ToInt64();
+                long cw = unchecked((short)(raw & 0xFFFF));
+                long ch = unchecked((short)((raw >> 16) & 0xFFFF));
+                EnsureBuffer(hwnd, (int)cw, (int)ch);
+                BlitBuffer(hwnd);
+                Fire(hwnd, "resize", new[] { Value.Of(cw), Value.Of(ch) });
+                return IntPtr.Zero;
+            }
+            case WM_PAINT:
+            {
+                // 验证更新区域（止住 WM_PAINT 风暴），再贴缓冲、再触发 onPaint。
+                // 不用 BeginPaint/EndPaint：其 PAINTSTRUCT 含数组字段，在 native
+                // 回调边界内 marshal 有风险。
+                ValidateRect(hwnd, IntPtr.Zero);
+                BlitBuffer(hwnd);
+                Fire(hwnd, "paint", new[] { Value.Of(hwnd.ToInt64()) });
+                return IntPtr.Zero;
+            }
             case WM_DESTROY:
-                lock (Gate) { Windows.Remove(hwnd); Handlers.Remove(hwnd); }
+                lock (Gate) { Windows.Remove(hwnd); Handlers.Remove(hwnd); DestroyBuffer(hwnd); }
                 return IntPtr.Zero;
             default:
                 return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -244,10 +268,16 @@ public static class ColourfulX
             yield return ("drawLine", 5, DrawLineImpl);
             yield return ("endPaint", 1, EndPaintImpl);
             yield return ("invalidate", 1, InvalidateImpl);
+            yield return ("getSize", 1, GetSizeImpl);
+            yield return ("setSize", 3, SetSizeImpl);
+            yield return ("move", 3, MoveImpl);
+            yield return ("getPosition", 1, GetPositionImpl);
             yield return ("onClose", 2, OnCloseImpl);
             yield return ("onKey", 2, OnKeyImpl);
             yield return ("onChar", 2, OnCharImpl);
             yield return ("onMouse", 2, OnMouseImpl);
+            yield return ("onResize", 2, OnResizeImpl);
+            yield return ("onPaint", 2, OnPaintImpl);
             yield return ("requestClose", 1, RequestCloseImpl);
             yield return ("rgb", 3, RgbImpl);
             yield return ("hex", 1, HexImpl);
@@ -320,14 +350,110 @@ public static class ColourfulX
     [DllImport("gdi32.dll")] private static extern bool MoveToEx(IntPtr hdc, int x, int y, IntPtr prev);
     [DllImport("gdi32.dll")] private static extern bool LineTo(IntPtr hdc, int x, int y);
 
+    // 双缓冲
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int w, int h);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr obj);
+    [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr dst, int dx, int dy, int w, int h, IntPtr src, int sx, int sy, uint rop);
+
+    [DllImport("user32.dll")] private static extern bool ValidateRect(IntPtr hwnd, IntPtr rect);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+    [DllImport("user32.dll")] private static extern bool AdjustWindowRect(ref RECT rect, uint style, bool menu);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+    private const int STOCK_WHITE_BRUSH = 0;
+    private const uint SRCCOPY = 0x00CC0020;
+    private const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4;
+
     private const int STOCK_DC_BRUSH = 18;
     private const int STOCK_DC_PEN = 19;
     private const int STOCK_DEFAULT_GUI_FONT = 17;
     private const int BKMODE_TRANSPARENT = 1;
     private const long COLOR_MAX = 0xFFFFFF;
 
-    /// <summary>存活的绘制上下文（DC 句柄），防止重复 endPaint / 对陌生句柄绘图。</summary>
-    private static readonly HashSet<IntPtr> PaintContexts = new();
+    /// <summary>每窗口的离屏缓冲（双缓冲）。</summary>
+    private sealed class WinBuffer
+    {
+        public IntPtr MemDC;
+        public IntPtr MemBmp;
+        public int W, H;
+    }
+
+    private static readonly Dictionary<IntPtr, WinBuffer> Buffers = new();
+
+    /// <summary>确保窗口缓冲与客户区一致；尺寸不同或不存在则重建（新缓冲填白）。</summary>
+    private static void EnsureBuffer(IntPtr hwnd, int w, int h)
+    {
+        lock (Gate)
+        {
+            if (Buffers.TryGetValue(hwnd, out var b) && b.W == w && b.H == h) return;
+            if (w <= 0 || h <= 0) return;
+            DestroyBufferNoLock(hwnd);
+
+            IntPtr screen = GetDC(IntPtr.Zero);
+            IntPtr mem = CreateCompatibleDC(screen);
+            IntPtr bmp = CreateCompatibleBitmap(screen, w, h);
+            ReleaseDC(IntPtr.Zero, screen);
+            if (mem == IntPtr.Zero || bmp == IntPtr.Zero)
+            {
+                if (mem != IntPtr.Zero) DeleteDC(mem);
+                if (bmp != IntPtr.Zero) DeleteObject(bmp);
+                throw new IkdRuntimeException("WindowError", "创建离屏缓冲失败");
+            }
+            SelectObject(mem, bmp);
+            SelectObject(mem, GetStockObject(STOCK_DC_BRUSH));
+            SelectObject(mem, GetStockObject(STOCK_DC_PEN));
+            SelectObject(mem, GetStockObject(STOCK_DEFAULT_GUI_FONT));
+            SetBkMode(mem, BKMODE_TRANSPARENT);
+            // 初始填白（与经典窗口背景一致）
+            var rc = new RECT { Left = 0, Top = 0, Right = w, Bottom = h };
+            FillRect(mem, ref rc, GetStockObject(STOCK_WHITE_BRUSH));
+            Buffers[hwnd] = new WinBuffer { MemDC = mem, MemBmp = bmp, W = w, H = h };
+        }
+    }
+
+    private static void DestroyBufferNoLock(IntPtr hwnd)
+    {
+        if (!Buffers.TryGetValue(hwnd, out var b)) return;
+        Buffers.Remove(hwnd);
+        DeleteDC(b.MemDC);      // DC 删除时位图自动解选
+        DeleteObject(b.MemBmp);
+    }
+
+    private static void DestroyBuffer(IntPtr hwnd) => DestroyBufferNoLock(hwnd);
+
+    /// <summary>把缓冲贴到窗口客户区。窗口已关 / 无缓冲 / 尺寸为 0 时静默跳过。</summary>
+    private static void BlitBuffer(IntPtr hwnd)
+    {
+        IntPtr mem, w, h;
+        lock (Gate)
+        {
+            if (!Windows.ContainsKey(hwnd) || !IsWindow(hwnd)) return;
+            if (!Buffers.TryGetValue(hwnd, out var b)) return;
+            mem = b.MemDC; w = b.W; h = b.H;
+        }
+        if (w <= 0 || h <= 0) return;
+        IntPtr hdc = GetDC(hwnd);
+        if (hdc == IntPtr.Zero) return;
+        BitBlt(hdc, 0, 0, (int)w, (int)h, mem, 0, 0, SRCCOPY);
+        ReleaseDC(hwnd, hdc);
+    }
+
+    /// <summary>取窗口的缓冲 DC（绘图目标）；窗口已关抛错。</summary>
+    private static IntPtr BufferDCOf(Value v, string what)
+    {
+        var hwnd = HandleOf(v, what);
+        lock (Gate)
+        {
+            if (!Windows.ContainsKey(hwnd) || !IsWindow(hwnd))
+                throw new IkdRuntimeException("ValueError", $"{what}：窗口已关闭");
+            if (!Buffers.TryGetValue(hwnd, out var b))
+                throw new IkdRuntimeException("ValueError", $"{what}：窗口缓冲不可用");
+            return b.MemDC;
+        }
+    }
 
     /// <summary>每窗口的事件回调表（回调闭包 + 注册时所在的 VM）。</summary>
     private sealed class WinHandlers
@@ -394,6 +520,18 @@ public static class ColourfulX
     private static readonly NativeFn OnMouseImpl = (vm, a) =>
     {
         RegisterHandler(vm, HandleOf(a[0], "onMouse 的句柄"), "mouse", a[1]);
+        return a[0];
+    };
+
+    private static readonly NativeFn OnResizeImpl = (vm, a) =>
+    {
+        RegisterHandler(vm, HandleOf(a[0], "onResize 的句柄"), "resize", a[1]);
+        return a[0];
+    };
+
+    private static readonly NativeFn OnPaintImpl = (vm, a) =>
+    {
+        RegisterHandler(vm, HandleOf(a[0], "onPaint 的句柄"), "paint", a[1]);
         return a[0];
     };
 
@@ -482,19 +620,6 @@ public static class ColourfulX
     private static readonly NativeFn GreenImpl = (_, a) => Value.Of((ColorOf(a[0], "green") >> 8) & 0xFF);
     private static readonly NativeFn BlueImpl = (_, a) => Value.Of(ColorOf(a[0], "blue") & 0xFF);
 
-    private static IntPtr PaintOf(Value v, string what)
-    {
-        if (v.Kind != ValueKind.Int)
-            throw new IkdRuntimeException("TypeError", $"{what} 必须是 Int 绘制上下文");
-        var hdc = new IntPtr(v.AsLong);
-        lock (Gate)
-        {
-            if (!PaintContexts.Contains(hdc))
-                throw new IkdRuntimeException("ValueError", $"{what}：绘制上下文无效或已 endPaint");
-        }
-        return hdc;
-    }
-
     /// <summary>0xRRGGBB → COLORREF(0x00BBGGRR)。</summary>
     private static uint ToColorRef(Value v, string what)
     {
@@ -517,6 +642,8 @@ public static class ColourfulX
         return n;
     }
 
+    // ---- 绘制（双缓冲）：绘制上下文就是窗口句柄，画进离屏缓冲，endPaint 一次性贴屏 ----
+
     private static readonly NativeFn BeginPaintImpl = (_, a) =>
     {
         var hwnd = HandleOf(a[0], "beginPaint 的句柄");
@@ -525,21 +652,15 @@ public static class ColourfulX
             if (!Windows.ContainsKey(hwnd) || !IsWindow(hwnd))
                 throw new IkdRuntimeException("ValueError", "beginPaint：窗口已关闭");
         }
-        var hdc = GetDC(hwnd);
-        if (hdc == IntPtr.Zero)
-            throw new IkdRuntimeException("WindowError", "beginPaint：GetDC 失败");
-        // 选中 stock DC 笔刷/画笔（支持 SetDCBrushColor / SetDCPenColor）+ GUI 字体
-        SelectObject(hdc, GetStockObject(STOCK_DC_BRUSH));
-        SelectObject(hdc, GetStockObject(STOCK_DC_PEN));
-        SelectObject(hdc, GetStockObject(STOCK_DEFAULT_GUI_FONT));
-        SetBkMode(hdc, BKMODE_TRANSPARENT);
-        lock (Gate) PaintContexts.Add(hdc);
-        return Value.Of(hdc.ToInt64());
+        if (!GetClientRect(hwnd, out var rc))
+            throw new IkdRuntimeException("WindowError", "beginPaint：GetClientRect 失败");
+        EnsureBuffer(hwnd, rc.Right - rc.Left, rc.Bottom - rc.Top);
+        return a[0];   // 上下文即窗口句柄（缓冲随窗口常驻，resize 后依然有效）
     };
 
     private static readonly NativeFn SetColorImpl = (_, a) =>
     {
-        var hdc = PaintOf(a[0], "setColor 的绘制上下文");
+        var hdc = BufferDCOf(a[0], "setColor 的绘制上下文");
         uint cr = ToColorRef(a[1], "setColor 的颜色");
         SetDCBrushColor(hdc, cr);
         SetDCPenColor(hdc, cr);
@@ -549,7 +670,7 @@ public static class ColourfulX
 
     private static readonly NativeFn FillRectImpl = (_, a) =>
     {
-        var hdc = PaintOf(a[0], "fillRect 的绘制上下文");
+        var hdc = BufferDCOf(a[0], "fillRect 的绘制上下文");
         long x = Coord(a[1], "fillRect 的 x"), y = Coord(a[2], "fillRect 的 y");
         long w = Coord(a[3], "fillRect 的宽"), h = Coord(a[4], "fillRect 的高");
         if (w <= 0 || h <= 0) return a[0];   // 空矩形不画
@@ -560,7 +681,7 @@ public static class ColourfulX
 
     private static readonly NativeFn DrawTextImpl = (_, a) =>
     {
-        var hdc = PaintOf(a[0], "drawText 的绘制上下文");
+        var hdc = BufferDCOf(a[0], "drawText 的绘制上下文");
         long x = Coord(a[1], "drawText 的 x"), y = Coord(a[2], "drawText 的 y");
         string text = a[3].ToStr();
         TextOutW(hdc, (int)x, (int)y, text, text.Length);
@@ -569,7 +690,7 @@ public static class ColourfulX
 
     private static readonly NativeFn DrawLineImpl = (_, a) =>
     {
-        var hdc = PaintOf(a[0], "drawLine 的绘制上下文");
+        var hdc = BufferDCOf(a[0], "drawLine 的绘制上下文");
         long x1 = Coord(a[1], "drawLine 的 x1"), y1 = Coord(a[2], "drawLine 的 y1");
         long x2 = Coord(a[3], "drawLine 的 x2"), y2 = Coord(a[4], "drawLine 的 y2");
         MoveToEx(hdc, (int)x1, (int)y1, IntPtr.Zero);
@@ -579,21 +700,91 @@ public static class ColourfulX
 
     private static readonly NativeFn EndPaintImpl = (_, a) =>
     {
-        if (a[0].Kind != ValueKind.Int)
-            throw new IkdRuntimeException("TypeError", "endPaint 的绘制上下文必须是 Int");
-        var hdc = new IntPtr(a[0].AsLong);
-        IntPtr hwnd;
+        var hwnd = HandleOf(a[0], "endPaint 的绘制上下文");
         lock (Gate)
         {
-            if (!PaintContexts.Remove(hdc))
-                throw new IkdRuntimeException("ValueError", "endPaint：绘制上下文无效或已释放");
+            if (!Windows.ContainsKey(hwnd) || !IsWindow(hwnd))
+                throw new IkdRuntimeException("ValueError", "endPaint：窗口已关闭");
         }
-        // GetDC 的配对窗口记不到了（存的是裸 DC），ReleaseDC(hwnd=0) 不合法；
-        // 用 WindowFromDC 反查
-        hwnd = WindowFromDC(hdc);
-        ReleaseDC(hwnd, hdc);
+        BlitBuffer(hwnd);
         return Value.Null;
     };
+
+    // ---- 窗口几何 ----
+
+    private static readonly NativeFn GetSizeImpl = (_, a) =>
+    {
+        var hwnd = HandleOf(a[0], "getSize 的句柄");
+        lock (Gate)
+        {
+            if (!Windows.ContainsKey(hwnd) || !IsWindow(hwnd))
+                throw new IkdRuntimeException("ValueError", "getSize：窗口已关闭");
+        }
+        if (!GetClientRect(hwnd, out var rc))
+            throw new IkdRuntimeException("WindowError", "getSize：GetClientRect 失败");
+        var m = new IkdMap();
+        m.Pairs["width"] = Value.Of((long)(rc.Right - rc.Left));
+        m.Pairs["height"] = Value.Of((long)(rc.Bottom - rc.Top));
+        return Value.OfRef(m);
+    };
+
+    private static readonly NativeFn SetSizeImpl = (_, a) =>
+    {
+        var hwnd = HandleOf(a[0], "setSize 的句柄");
+        long w = DimOf(a[1], "setSize 的宽"), h = DimOf(a[2], "setSize 的高");
+        lock (Gate)
+        {
+            if (!Windows.ContainsKey(hwnd) || !IsWindow(hwnd))
+                throw new IkdRuntimeException("ValueError", "setSize：窗口已关闭");
+        }
+        var rect = new RECT { Left = 0, Top = 0, Right = (int)w, Bottom = (int)h };
+        if (!AdjustWindowRect(ref rect, WS_OVERLAPPEDWINDOW, false))
+            throw new IkdRuntimeException("WindowError", "setSize：AdjustWindowRect 失败");
+        if (!SetWindowPos(hwnd, IntPtr.Zero, 0, 0, rect.Right - rect.Left, rect.Bottom - rect.Top,
+                SWP_NOMOVE | SWP_NOZORDER))
+            throw new IkdRuntimeException("WindowError", "setSize：SetWindowPos 失败");
+        return a[0];
+    };
+
+    private static readonly NativeFn MoveImpl = (_, a) =>
+    {
+        var hwnd = HandleOf(a[0], "move 的句柄");
+        long x = Coord(a[1], "move 的 x"), y = Coord(a[2], "move 的 y");
+        lock (Gate)
+        {
+            if (!Windows.ContainsKey(hwnd) || !IsWindow(hwnd))
+                throw new IkdRuntimeException("ValueError", "move：窗口已关闭");
+        }
+        if (!SetWindowPos(hwnd, IntPtr.Zero, (int)x, (int)y, 0, 0, SWP_NOSIZE | SWP_NOZORDER))
+            throw new IkdRuntimeException("WindowError", "move：SetWindowPos 失败");
+        return a[0];
+    };
+
+    private static readonly NativeFn GetPositionImpl = (_, a) =>
+    {
+        var hwnd = HandleOf(a[0], "getPosition 的句柄");
+        lock (Gate)
+        {
+            if (!Windows.ContainsKey(hwnd) || !IsWindow(hwnd))
+                throw new IkdRuntimeException("ValueError", "getPosition：窗口已关闭");
+        }
+        if (!GetWindowRect(hwnd, out var rc))
+            throw new IkdRuntimeException("WindowError", "getPosition：GetWindowRect 失败");
+        var m = new IkdMap();
+        m.Pairs["x"] = Value.Of((long)rc.Left);
+        m.Pairs["y"] = Value.Of((long)rc.Top);
+        return Value.OfRef(m);
+    };
+
+    private static long DimOf(Value v, string what)
+    {
+        if (v.Kind != ValueKind.Int)
+            throw new IkdRuntimeException("TypeError", $"{what} 必须是 Int");
+        long n = v.AsLong;
+        if (n < 1 || n > 32767)
+            throw new IkdRuntimeException("ValueError", $"{what} 须在 1..32767，实得 {n}");
+        return n;
+    }
 
     private static readonly NativeFn InvalidateImpl = (_, a) =>
     {
@@ -635,6 +826,8 @@ public static class ColourfulX
                 $"创建窗口失败（Win32 错误 {Marshal.GetLastWin32Error()}）——当前环境可能没有可用的桌面会话");
         lock (Gate) Windows[hwnd] = 1;
         ShowWindow(hwnd, SW_SHOWNORMAL);
+        if (GetClientRect(hwnd, out var crc))
+            EnsureBuffer(hwnd, crc.Right - crc.Left, crc.Bottom - crc.Top);
         return Value.Of(hwnd.ToInt64());
     };
 
@@ -703,6 +896,9 @@ public static class ColourfulX
     {
         lock (Gate) return Value.Of(Windows.Count > 0);
     };
+
+    /// <summary>测试诊断用：当前存活窗口数。</summary>
+    public static int DebugWindowCount { get { lock (Gate) return Windows.Count; } }
 
     private static uint IconOf(Value v)
     {

@@ -341,6 +341,26 @@ public sealed partial class Emitter
             return;
         }
 
+        // ptr.xxx(...) → 原生函数直调（ptr 是原生命名空间，不是模块）
+        if (call.Callee is MemberExpr { Target: NameExpr { Name: "ptr" } } ptrCall &&
+            Prelude.TryGetValue("ptr." + ptrCall.Name, out var ptrNative) &&
+            IsPreludeFree("ptr"))
+        {
+            var ptrFn = StdLib.GetNative(ptrNative);
+            if (ptrFn is not null && ptrFn.Arity >= 0 && ptrFn.Arity != argc)
+                _bag.Report(ErrorCode.ArgumentCountMismatch,
+                    call.LParenSpan.Length > 0 ? call.LParenSpan : call.Span,
+                    $"内置函数 ptr.{ptrCall.Name} 需要 {ptrFn.Arity} 个参数，实得 {argc} 个");
+
+            PushU32(Op.LoadNative, NativeIndex(ptrNative));
+            foreach (var a in call.Args) EmitExpression(a);
+            Emit(Op.Call);
+            U8(argc);
+            D(-argc);
+            SetDepth(X + 1);
+            return;
+        }
+
         // prelude 直调（可按实参个数选变体）
         if (call.Callee is NameExpr ne && Prelude.TryGetValue(ne.Name, out var pn) &&
             IsPreludeFree(ne.Name))

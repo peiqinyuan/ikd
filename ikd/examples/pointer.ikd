@@ -1,0 +1,50 @@
+// examples/pointer.ikd — 指针原语 ptr.*
+//
+// 指针指向「可寻址的存储」：列表元素、对象字段。
+// 它不是原始内存地址，而是带类型的元素句柄；
+// 目标对象被回收或容器重新分配后指针不再有效（不做逃逸分析）。
+
+class Vec2 {
+    var x: Float;
+    var y: Float;
+}
+
+fn main(args) {
+    // 1) 指向列表元素
+    let xs = [10, 20, 30];
+    let p = ptr.of("Int", xs, 0);
+    println("p = " + toStr(p));                 // p = Ptr<Int>
+    println(toStr(ptr.get(p)));                 // 10
+    ptr.set(p, 11);
+    println(toStr(xs.get(0)));                  // 11
+
+    // 2) 指针算术：偏移按元素计
+    let q = ptr.add(p, 1);
+    println(toStr(ptr.get(q)));                 // 20
+    println("diff = " + toStr(ptr.diff(q, p))); // diff = 1
+    let r = ptr.sub(q, 1);
+    println(toStr(ptr.get(r)));                 // 11
+
+    // 3) 指向对象字段
+    let v = Vec2();
+    let px = ptr.field(v, "x");
+    let py = ptr.field(v, "y");
+    ptr.set(px, 1.5);
+    ptr.set(py, 2.5);
+    println(toStr(v.x) + "," + toStr(v.y));     // 1.5,2.5
+    println(typeOf(ptr.get(px)));               // Float
+
+    // 4) 错误：空指针 / 越界
+    let np = ptr.of("Int", null, 0);
+    try {
+        ptr.get(np);
+    } catch e {
+        println(toStr(e));                      // 空指针不能解引用
+    }
+    try {
+        ptr.get(ptr.of("Int", xs, 9));
+    } catch e {
+        println(toStr(e));                      // 下标 9 超出范围 (长度 3)
+    }
+    return 0;
+}
