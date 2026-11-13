@@ -1,6 +1,6 @@
 import "std.io";
 
-fn main(args) {
+create fn main(args) {
     let dir = io.joinPath(io.cwd(), "dist", "demo");
     let a = io.joinPath(dir, "note.txt");
     let b = io.joinPath(dir, "copy.txt");

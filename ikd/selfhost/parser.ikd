@@ -78,13 +78,13 @@ pub class PatternNode : Node { var kind = ""; var name = ""; var args = []; var 
 
 // ---- 工具 ----
 
-fn isAssignKind(k) {
+create fn isAssignKind(k) {
     return k == "Assign" || k == "PlusEq" || k == "MinusEq" || k == "StarEq" ||
            k == "SlashEq" || k == "PercentEq" || k == "AmpEq" || k == "PipeEq" ||
            k == "CaretEq" || k == "ShlEq" || k == "ShrEq";
 }
 
-fn startsExpression(k) {
+create fn startsExpression(k) {
     return k == "Identifier" || k == "IntLiteral" || k == "FloatLiteral" ||
            k == "StringLiteral" || k == "True" || k == "False" || k == "Null" ||
            k == "This" || k == "Super" || k == "New" || k == "LParen" ||
@@ -93,7 +93,7 @@ fn startsExpression(k) {
            k == "PipePipe" || k == "If";
 }
 
-fn dropFirst(s) {
+create fn dropFirst(s) {
     var r = "";
     var i = 1;
     while (i < len(s)) {
@@ -195,7 +195,7 @@ class P {
         let unit = BlockStmt();
         while (!this.atEnd()) {
             let before = this.index;
-            let s = this.parseStatement();
+            let s = this.parseStatement(true);
             if (s != null) { unit.stmts.push(s); }
             this.matchToken("Semicolon");
             if (this.index == before) { this.advance(); }
@@ -213,7 +213,7 @@ class P {
         block.start = open.start;
         while (!this.atEnd() && !this.check("RBrace")) {
             let before = this.index;
-            let s = this.parseStatement();
+            let s = this.parseStatement(false);
             if (s != null) { block.stmts.push(s); }
             this.matchToken("Semicolon");
             if (this.index == before) { this.advance(); }
@@ -229,11 +229,11 @@ class P {
     }
 
     // ---- 语句 ----
-    fn parseStatement() {
+    fn parseStatement(topLevel) {
         if (this.curKind() == "Identifier" && this.peekKind() == "Colon") {
             let labelTok = this.advance();
             this.advance();
-            let inner = this.parseStatement();
+            let inner = this.parseStatement(topLevel);
             if (inner == null) {
                 this.report("E2007", "标签 '" + labelTok.raw + "' 后需要一个语句", labelTok.start, len(labelTok.raw));
                 return null;
@@ -247,6 +247,21 @@ class P {
         }
 
         var k = this.curKind();
+
+        // create：模块顶层的变量/函数定义前缀（上下文关键字）
+        if (this.isCreatePrefix()) {
+            let kw = this.advance();
+            if (!topLevel) {
+                this.report("E2011", "'create' 只能用于模块顶层的变量/函数定义", kw.start, len(kw.raw));
+            }
+            var mods = null;
+            let k1 = this.curKind();
+            if (k1 == "Pub" || k1 == "Static" || k1 == "Override" || k1 == "Abstract" || k1 == "Virtual") {
+                mods = this.parseModifiers();
+            }
+            return this.parseCreateTarget(mods, kw);
+        }
+
         if (k == "Semicolon") { this.advance(); return null; }
         if (k == "Import") { return this.parseImport(); }
         if (k == "Class") { return this.parseClass(null); }
@@ -254,7 +269,12 @@ class P {
         if (k == "Interface") { return this.parseInterface(null); }
         if (k == "Enum") { return this.parseEnum(null); }
         if (k == "Macro") { return this.parseMacro(); }
-        if (k == "Let" || k == "Var" || k == "Const") { return this.parseVarDecl(); }
+        if (k == "Let" || k == "Var" || k == "Const") {
+            if (topLevel) {
+                this.report("E2012", "模块顶层的定义需要 'create' 前缀，例如 'create let x = 1'", this.cur().start, len(this.cur().raw));
+            }
+            return this.parseVarDecl();
+        }
         if (k == "If") { return this.parseIf(); }
         if (k == "While") { return this.parseWhile(); }
         if (k == "Do") { return this.parseDoWhile(); }
@@ -275,10 +295,15 @@ class P {
             return s;
         }
         if (k == "Pub" || k == "Static" || k == "Override" || k == "Abstract" || k == "Virtual") {
-            return this.parseModifiedDecl();
+            return this.parseModifiedDecl(topLevel);
         }
         if (k == "Fn" && this.peekKind() == "LParen") { return this.parseExprStmt(); }
-        if (k == "Fn") { return this.parseModifiedDecl(); }
+        if (k == "Fn") {
+            if (topLevel) {
+                this.report("E2012", "模块顶层的函数定义需要 'create' 前缀，例如 'create fn main(args) {...}'", this.cur().start, len(this.cur().raw));
+            }
+            return this.parseModifiedDecl(topLevel);
+        }
         return this.parseExprStmt();
     }
 
@@ -291,10 +316,35 @@ class P {
         return s;
     }
 
-    fn parseModifiedDecl() {
+    // 语句开头的 create 前缀：后接定义关键字才算（上下文关键字）
+    fn isCreatePrefix() {
+        if (this.curKind() != "Identifier" || this.cur().raw != "create") { return false; }
+        let n = this.peekKind();
+        return n == "Let" || n == "Var" || n == "Const" || n == "Fn" ||
+               n == "Pub" || n == "Static" || n == "Override" || n == "Abstract" || n == "Virtual";
+    }
+
+    // create 之后的目标：let / var / const / fn
+    fn parseCreateTarget(mods, kw) {
+        let k = this.curKind();
+        if (k == "Let" || k == "Var" || k == "Const") {
+            if (mods != null && mods.get("len") > 0) {
+                this.report("E2011", "变量定义只能使用 'create'，不能带 pub 等修饰符", mods.get("start"), mods.get("len"));
+            }
+            return this.parseVarDecl();
+        }
+        if (k == "Fn") { return this.parseFnDecl(mods); }
+        this.report("E2012", "'create' 之后应为 let / var / const / fn，但读到 " + k, this.cur().start, len(this.cur().raw));
+        return this.parseExprStmt();
+    }
+
+    fn parseModifiedDecl(topLevel) {
         let mods = this.parseModifiers();
         var k = this.curKind();
         if (k == "Fn") {
+            if (topLevel) {
+                this.report("E2012", "模块顶层的函数定义需要 'create' 前缀，例如 'create pub fn f() {...}'", this.cur().start, len(this.cur().raw));
+            }
             if (mods.get("virtual") || mods.get("override") || mods.get("abstract")) {
                 this.report("E2011", "顶层函数不能使用 virtual / override / abstract 修饰", mods.get("start"), mods.get("len"));
             }
@@ -1892,7 +1942,7 @@ class P {
     }
 }
 
-fn buildLineStarts(src) {
+create fn buildLineStarts(src) {
     let starts = [0];
     var i = 0;
     while (i < len(src)) {
@@ -1912,7 +1962,7 @@ fn buildLineStarts(src) {
 }
 
 // 返回 { unit: BlockStmt, diags: List<Diag> }
-pub fn parse(src) {
+create pub fn parse(src) {
     let lx = lex.tokenize(src);
     let tokens = lx.get("tokens");
     let lexErrors = lx.get("errors");
@@ -1926,7 +1976,7 @@ pub fn parse(src) {
 }
 
 // 只解析一个表达式（字符串插值里的 ${...} 用）。
-pub fn parseExpressionOnly(src) {
+create pub fn parseExpressionOnly(src) {
     let lx = lex.tokenize(src);
     let p = P(src, lx.get("tokens"));
     return p.parseExpression();
@@ -1934,7 +1984,7 @@ pub fn parseExpressionOnly(src) {
 
 // 在 src 的 [start, end) 区间上解析一个表达式，token 位置保持绝对偏移
 // （这样插值里的表达式在 line 表里与 C# 版一致）。
-pub fn parseExpressionRange(src, start, end) {
+create pub fn parseExpressionRange(src, start, end) {
     var sub = "";
     var i = start;
     while (i < end && i < len(src)) { sub = sub + src.charAt(i); i = i + 1; }

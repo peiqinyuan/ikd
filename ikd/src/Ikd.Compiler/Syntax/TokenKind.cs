@@ -57,7 +57,7 @@ public enum TokenKind
     Not,
     Is,
     Macro,
-
+    Create,
     // 标点
     LParen,          // (
     RParen,          // )
@@ -111,7 +111,7 @@ public enum TokenKind
 public static class TokenKindExtensions
 {
     public static bool IsKeyword(this TokenKind kind)
-        => kind >= TokenKind.Class && kind <= TokenKind.Macro;
+        => kind >= TokenKind.Class && kind <= TokenKind.Create;
 
     /// <summary>用于诊断消息的人类可读文本。</summary>
     public static string Display(this TokenKind kind) => kind switch
@@ -166,6 +166,7 @@ public static class TokenKindExtensions
         TokenKind.Not => "'not'",
         TokenKind.Is => "'is'",
         TokenKind.Macro => "'macro'",
+        TokenKind.Create => "'create'",
         TokenKind.LParen => "'('",
         TokenKind.RParen => "')'",
         TokenKind.LBrace => "'{'",

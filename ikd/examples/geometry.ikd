@@ -13,11 +13,11 @@ pub enum Kind {
     Circle,
 }
 
-pub fn areaOf(r) {
+create pub fn areaOf(r) {
     return r.w * r.h;
 }
 
-pub fn describe(k) {
+create pub fn describe(k) {
     return match k {
         Kind.Rect => "rect",
         _ => "other",

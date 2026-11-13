@@ -12,7 +12,7 @@ println(MAX(3, 7));
 println(MAX(10, 4));
 println(SUM3(1, 2, 3));
 
-fn demo(n: Int): Int {
+create fn demo(n: Int): Int {
     let local = 100;
     return MAX(local, n * 2);
 }
@@ -33,6 +33,6 @@ println(sizeof(List));
 println(sizeof(Map));
 println(sizeof(null));
 
-let xs = [1, 2, 3, 4];
+create let xs = [1, 2, 3, 4];
 println(sizeof(xs));
 println(len(xs));

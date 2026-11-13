@@ -87,7 +87,7 @@ public static class HttpTests
             "ikd\n" +
             "GET\n",
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.request(\"GET\", " + Lit(srv.Url) + ");\n" +
             "    println(toStr(r.get(\"status\")));\n" +
             "    println(toStr(r.get(\"ok\")));\n" +
@@ -111,7 +111,7 @@ public static class HttpTests
         };
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.request(\"POST\", " + Lit(srv.Url) + ", " +
             "    \"{\\\"a\\\":1}\", {\"Content-Type\": \"application/json\", \"X-Token\": \"t1\"});\n" +
             "    println(toStr(r.get(\"status\")));\n" +
@@ -139,7 +139,7 @@ public static class HttpTests
         using var srv = new MiniHttpServer { Status = 404, Body = "missing" };
         AssertOut("404\nfalse\nmissing\n\n\n",
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.request(\"GET\", " + Lit(srv.Url) + ");\n" +
             "    println(toStr(r.get(\"status\")));\n" +
             "    println(toStr(r.get(\"ok\")));\n" +
@@ -155,7 +155,7 @@ public static class HttpTests
         int port = FreePort();
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.request(\"GET\", \"http://127.0.0.1:" + port + "/\");\n" +
             "    println(toStr(r.get(\"status\")));\n" +
             "    println(toStr(r.get(\"ok\")));\n" +
@@ -172,7 +172,7 @@ public static class HttpTests
     {
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.request(\"GET\", \"ftp://example.com/\");\n" +
             "    println(toStr(r.get(\"status\")));\n" +
             "    println(r.get(\"errorType\"));\n" +
@@ -189,7 +189,7 @@ public static class HttpTests
     {
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.request(\"BAD METHOD\", \"http://127.0.0.1:1/\");\n" +
             "    println(toStr(r.get(\"status\")));\n" +
             "    println(r.get(\"errorType\"));\n" +
@@ -204,7 +204,7 @@ public static class HttpTests
         using var srv = new MiniHttpServer { DelayMs = 3000, Body = "slow" };
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.request(\"GET\", " + Lit(srv.Url) + ", null, null, 1);\n" +
             "    println(toStr(r.get(\"status\")));\n" +
             "    println(r.get(\"errorType\"));\n" +
@@ -219,13 +219,13 @@ public static class HttpTests
     {
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) { return http.request(\"GET\"); }");
+            "create fn main(args) { return http.request(\"GET\"); }");
         Assert.True(code != 0, "参数个数错误应报运行时错误: " + stdout);
         Assert.True(stdout.Contains("http.request", StringComparison.Ordinal), stdout);
 
         var (out2, code2) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    return http.request(\"GET\", \"http://127.0.0.1:1/\", null, null, 1, \"x\");\n" +
             "}");
         Assert.True(code2 != 0, "6 个参数应报运行时错误: " + out2);
@@ -236,7 +236,7 @@ public static class HttpTests
     public static void ImportAliasIsHttp()
         => AssertOut("Fn\n",
             "import \"std.http\";\n" +
-            "fn main(args) { println(typeOf(http.request)); return 0; }");
+            "create fn main(args) { println(typeOf(http.request)); return 0; }");
 
     [Test]
     public static void RequestMethodIsUppercasedInReturn()
@@ -244,7 +244,7 @@ public static class HttpTests
         using var srv = new MiniHttpServer();
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.request(\"head\", " + Lit(srv.Url) + ");\n" +
             "    println(r.get(\"method\"));\n" +
             "    return 0;\n}");
@@ -260,7 +260,7 @@ public static class HttpTests
         using var srv = new MiniHttpServer { Body = "ok-body" };
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.get(" + Lit(srv.Url) + ", {\"X-Tag\": \"v\"}, 10);\n" +
             "    println(toStr(r.get(\"status\")));\n" +
             "    println(r.get(\"body\"));\n" +
@@ -279,7 +279,7 @@ public static class HttpTests
         using var srv = new MiniHttpServer { Body = "ignored" };
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.head(" + Lit(srv.Url) + ", null, 10);\n" +
             "    println(toStr(r.get(\"status\")));\n" +
             "    println(http.header(r, \"content-type\"));\n" +
@@ -296,7 +296,7 @@ public static class HttpTests
         using var srv = new MiniHttpServer();
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.post(" + Lit(srv.Url) + ", \"payload\", null, 10);\n" +
             "    println(toStr(r.get(\"status\")));\n" +
             "    return 0;\n}");
@@ -314,7 +314,7 @@ public static class HttpTests
             using var srv = new MiniHttpServer();
             var (stdout, code) = Run(
                 "import \"std.http\";\n" +
-                "fn main(args) {\n" +
+                "create fn main(args) {\n" +
                 "    let r = http." + verb + "(" + Lit(srv.Url) + ", \"b\", null, 10);\n" +
                 "    println(toStr(r.get(\"status\")));\n" +
                 "    return 0;\n}");
@@ -332,7 +332,7 @@ public static class HttpTests
         using var srv = new MiniHttpServer { Body = "x" };
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.get(" + Lit(srv.Url) + ");\n" +
             "    println(toStr(r.get(\"elapsedMs\") >= 0));\n" +
             "    println(r.get(\"finalUrl\"));\n" +
@@ -350,7 +350,7 @@ public static class HttpTests
         using var srv = new MiniHttpServer { Body = "x" };
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.get(" + Lit(srv.Url) + ");\n" +
             "    println(http.header(r, \"X-MiNi\"));\n" +
             "    println(http.header(r, \"X-Mini\"));\n" +
@@ -367,7 +367,7 @@ public static class HttpTests
     {
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    println(http.jsonEncode({\"a\": 1, \"b\": [1, 2], \"c\": \"x\\\"y\"}));\n" +
             "    println(http.jsonEncode(\"tab\\there\"));\n" +
             "    println(http.jsonEncode([true, false, null]));\n" +
@@ -388,7 +388,7 @@ public static class HttpTests
         string json1 = "{\"s\":\"x\",\"i\":42,\"b\":true,\"n\":null,\"l\":[1,2],\"o\":{\"k\":\"v\"}}";
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let d = http.jsonDecode(" + Lit(json1) + ");\n" +
             "    println(d.get(\"s\"));\n" +
             "    println(toStr(d.get(\"i\")));\n" +
@@ -407,7 +407,7 @@ public static class HttpTests
         string json2 = "{\"u\":\"\\u4e2d\\u6587\",\"e\":\"a\\nb\",\"neg\":-1.5e2,\"pos\":2E3}";
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let d = http.jsonDecode(" + Lit(json2) + ");\n" +
             "    println(d.get(\"u\"));\n" +
             "    println(d.get(\"e\") == \"a\\nb\");\n" +
@@ -426,7 +426,7 @@ public static class HttpTests
         {
             var (stdout, code) = Run(
                 "import \"std.http\";\n" +
-                "fn main(args) {\n" +
+                "create fn main(args) {\n" +
                 "    try { http.jsonDecode(" + Lit(bad) + "); println(\"没抛\"); }\n" +
                 "    catch e { println(\"抛了\"); }\n" +
                 "    return 0;\n}");
@@ -445,7 +445,7 @@ public static class HttpTests
         };
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.getJson(" + Lit(srv.Url) + ", null, 10);\n" +
             "    println(toStr(r.get(\"status\")));\n" +
             "    println(toStr(r.get(\"json\").get(\"n\")));\n" +
@@ -463,7 +463,7 @@ public static class HttpTests
         using var srv = new MiniHttpServer { Body = "not json at all" };
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.getJson(" + Lit(srv.Url) + ");\n" +
             "    println(toStr(r.get(\"status\")));\n" +
             "    println(toStr(r.get(\"json\") == null));\n" +
@@ -478,7 +478,7 @@ public static class HttpTests
         using var srv = new MiniHttpServer { Body = "{\"ack\":true}", ContentType = "application/json" };
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let r = http.postJson(" + Lit(srv.Url) + ", {\"a\": 1, \"b\": [2, 3]}, null, 10);\n" +
             "    println(toStr(r.get(\"status\")));\n" +
             "    println(toStr(r.get(\"json\").get(\"ack\")));\n" +
@@ -497,7 +497,7 @@ public static class HttpTests
         using var srv = new MiniHttpServer();
         var (_, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    http.postJson(" + Lit(srv.Url) + ", {\"a\":1}, {\"Content-Type\": \"application/vnd.custom+json\"}, 10);\n" +
             "    return 0;\n}");
         Assert.Equal(0, code);
@@ -512,7 +512,7 @@ public static class HttpTests
         // 函数对象不是 JSON 可表示的值，编码时应报错
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    try { http.postJson(\"http://127.0.0.1:1/\", http.request, null, 1); println(\"没抛\"); }\n" +
             "    catch e { println(\"抛了\"); }\n" +
             "    return 0;\n}");
@@ -527,7 +527,7 @@ public static class HttpTests
     {
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    println(http.encodeForm({\"a\": \"x y\", \"b\": \"p&q\", \"中文\": \"v\"}));\n" +
             "    return 0;\n}");
         Assert.Equal(0, code, stdout);
@@ -541,7 +541,7 @@ public static class HttpTests
     {
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let m = http.decodeForm(http.encodeForm({\"a\": \"x y\", \"b\": \"中文\"}));\n" +
             "    println(m.get(\"a\"));\n" +
             "    println(m.get(\"b\"));\n" +
@@ -555,7 +555,7 @@ public static class HttpTests
     {
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    println(http.query(\"https://x.dev/api\", {\"q\": 1}));\n" +
             "    println(http.query(\"https://x.dev/api?a=1\", {\"q\": 2}));\n" +
             "    println(http.query(\"https://x.dev/api\", {}));\n" +
@@ -570,7 +570,7 @@ public static class HttpTests
         using var srv = new MiniHttpServer { Body = "q-ok" };
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let url = http.query(" + Lit(srv.Url) + ", {\"q\": \"a b\"});\n" +
             "    let r = http.get(url);\n" +
             "    println(toStr(r.get(\"status\")));\n" +
@@ -589,7 +589,7 @@ public static class HttpTests
     {
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) { return http.get(\"http://127.0.0.1:1/\", null, 1, 1); }");
+            "create fn main(args) { return http.get(\"http://127.0.0.1:1/\", null, 1, 1); }");
         Assert.True(code != 0, "http.get 超过 3 个参数应报错: " + stdout);
         Assert.True(stdout.Contains("http.get", StringComparison.Ordinal), stdout);
     }
@@ -599,7 +599,7 @@ public static class HttpTests
     {
         var (stdout, code) = Run(
             "import \"std.http\";\n" +
-            "fn main(args) { return http.encodeForm([1, 2]); }");
+            "create fn main(args) { return http.encodeForm([1, 2]); }");
         Assert.True(code != 0, "encodeForm 传 List 应报错: " + stdout);
         Assert.True(stdout.Contains("Map", StringComparison.Ordinal), stdout);
     }

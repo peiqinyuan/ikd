@@ -46,7 +46,7 @@ public static class ControlFlowTests
     [Test]
     public static void DoWhileRunsAtLeastOnce()
         => AssertOut("1\n", """
-            fn main(args) {
+            create fn main(args) {
                 var i = 0;
                 do { i = i + 1; } while (false);
                 println(toStr(i));
@@ -57,7 +57,7 @@ public static class ControlFlowTests
     [Test]
     public static void DoWhileLoops()
         => AssertOut("3\n", """
-            fn main(args) {
+            create fn main(args) {
                 var i = 0;
                 do { i = i + 1; } while (i < 3);
                 println(toStr(i));
@@ -68,7 +68,7 @@ public static class ControlFlowTests
     [Test]
     public static void SwitchMatchesOneCase()
         => AssertOut("two\n", """
-            fn main(args) {
+            create fn main(args) {
                 switch (2) {
                     case 1 { println("one"); }
                     case 2 { println("two"); }
@@ -81,7 +81,7 @@ public static class ControlFlowTests
     [Test]
     public static void SwitchDefaultAndExpressionCase()
         => AssertOut("other\nhit\n", """
-            fn main(args) {
+            create fn main(args) {
                 let x = 9;
                 switch (x) {
                     case 1 + 1 { println("two"); }
@@ -98,7 +98,7 @@ public static class ControlFlowTests
     [Test]
     public static void SwitchBreakAndContinue()
         => AssertOut("32\n", """
-            fn main(args) {
+            create fn main(args) {
                 var t = 0;
                 for y in range(0, 4) {
                     switch (y) {
@@ -116,7 +116,7 @@ public static class ControlFlowTests
     [Test]
     public static void LabeledBreakContinue()
         => AssertOut("2\n", """
-            fn main(args) {
+            create fn main(args) {
                 var u = 0;
                 outer: for a in range(0, 3) {
                     for b in range(0, 3) {
@@ -133,7 +133,7 @@ public static class ControlFlowTests
     [Test]
     public static void UnknownLabelReported()
         => AssertCompileError("E3016", """
-            fn main(args) {
+            create fn main(args) {
                 for x in range(0, 1) { break nope; }
                 return 0;
             }
@@ -142,7 +142,7 @@ public static class ControlFlowTests
     [Test]
     public static void ContinueSwitchLabelReported()
         => AssertCompileError("E3017", """
-            fn main(args) {
+            create fn main(args) {
                 sw: switch (1) {
                     case 1 { continue sw; }
                 }
@@ -153,7 +153,7 @@ public static class ControlFlowTests
     [Test]
     public static void BreakOutsideReported()
         => AssertCompileError("E3016", """
-            fn main(args) {
+            create fn main(args) {
                 break;
                 return 0;
             }

@@ -71,7 +71,7 @@ public static class ColourfulXTests
 
     private static void AssertWindowCase(string expected, string body)
     {
-        var (stdout, code) = Run(Import + "fn main(args) {\n" + CreateGuarded + body + "    return 0;\n}");
+        var (stdout, code) = Run(Import + "create fn main(args) {\n" + CreateGuarded + body + "    return 0;\n}");
         Assert.Equal(0, code, "退出码非 0，输出:\n" + stdout);
         if (stdout == "SKIP\n") return;   // 无桌面环境
         Assert.Equal(expected, stdout);
@@ -105,7 +105,7 @@ public static class ColourfulXTests
         // 无窗口时 pump 直接 false（无桌面也成立）
         AssertOut("false\nfalse\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    println(toStr(cx.pump()));\n" +
             "    println(toStr(cx.alive()));\n" +
             "    return 0;\n}");
@@ -126,7 +126,7 @@ public static class ColourfulXTests
     {
         AssertOut("抛了\n抛了\n抛了\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    try { cx.create(\"t\", 0, 100); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    try { cx.create(\"t\", -5, 100); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    try { cx.create(\"t\", 99999, 100); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
@@ -138,7 +138,7 @@ public static class ColourfulXTests
     {
         AssertOut("抛了\n抛了\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    try { cx.close(\"x\"); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    try { cx.close(0); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    return 0;\n}");
@@ -149,7 +149,7 @@ public static class ColourfulXTests
     {
         AssertOut("抛了\n抛了\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    try { cx.autoClose(12345, 100); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    try { cx.autoClose(12345, 0); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    return 0;\n}");
@@ -168,7 +168,7 @@ public static class ColourfulXTests
     {
         AssertOut("抛了\n抛了\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    try { cx.sleepMs(-1); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    try { cx.sleepMs(99999); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    return 0;\n}");
@@ -180,7 +180,7 @@ public static class ColourfulXTests
         // 非法图标名在校验阶段抛错，不会真弹窗；合法图标会阻塞等点击，不测
         AssertOut("抛了\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    try { cx.messageBox(\"t\", \"x\", \"bogus\"); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    return 0;\n}");
     }
@@ -273,7 +273,7 @@ public static class ColourfulXTests
     {
         AssertOut("抛了\n抛了\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    try { cx.beginPaint(\"x\"); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    try { cx.beginPaint(12345); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    return 0;\n}");
@@ -284,7 +284,7 @@ public static class ColourfulXTests
     {
         AssertOut("抛了\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    try { cx.invalidate(12345); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    return 0;\n}");
     }
@@ -376,7 +376,7 @@ public static class ColourfulXTests
     {
         AssertOut("抛了\n抛了\n抛了\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    try { cx.setSize(12345, 100, 100); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    try { cx.getSize(\"x\"); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    try { cx.move(12345, 0, 0); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
@@ -430,7 +430,7 @@ public static class ColourfulXTests
     {
         AssertOut("16746496\n[255, 136, 0]\n255\n136\n0\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let c = cx.rgb(255, 136, 0);\n" +
             "    println(toStr(c));\n" +
             "    println(toStr(cx.components(c)));\n" +
@@ -445,7 +445,7 @@ public static class ColourfulXTests
     {
         AssertOut("16746496\n16746496\n16746496\n0\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    println(toStr(cx.hex(\"#FF8800\")));\n" +
             "    println(toStr(cx.hex(\"FF8800\")));\n" +
             "    println(toStr(cx.hex(\"#f80\")));\n" +
@@ -458,7 +458,7 @@ public static class ColourfulXTests
     {
         AssertOut("抛了\n抛了\n抛了\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    try { cx.hex(\"#12345\"); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    try { cx.hex(\"#GGHHHH\"); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    try { cx.hex(42); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
@@ -470,7 +470,7 @@ public static class ColourfulXTests
     {
         AssertOut("抛了\n抛了\n抛了\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    try { cx.rgb(256, 0, 0); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    try { cx.rgb(0, -1, 0); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    try { cx.rgb(\"a\", 0, 0); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
@@ -482,7 +482,7 @@ public static class ColourfulXTests
     {
         AssertOut("16777215\n0\ntrue\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    println(toStr(cx.WHITE));\n" +
             "    println(toStr(cx.BLACK));\n" +
             "    println(toStr(cx.red(cx.RED) == 0xE7));\n" +
@@ -494,7 +494,7 @@ public static class ColourfulXTests
     {
         AssertOut("抛了\n抛了\n",
             Import +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    try { cx.components(0x1000000); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    try { cx.red(\"red\"); println(\"没抛\"); } catch e { println(\"抛了\"); }\n" +
             "    return 0;\n}");

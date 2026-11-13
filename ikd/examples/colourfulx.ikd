@@ -3,7 +3,7 @@
 
 import "std.colourfulX" as cx;
 
-fn main(args) {
+create fn main(args) {
     // 1. 无交互弹窗（只在人工运行时演示，流水线里不调用——messageBox 会阻塞等点击）
     //    cx.messageBox("colourfulX", "你好，图形世界！", "info");
 

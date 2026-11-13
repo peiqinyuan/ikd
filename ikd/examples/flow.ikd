@@ -2,7 +2,7 @@
 
 enum Op { Add(Int), Sub(Int), Mul(Int), Div(Int) }
 
-fn eval(op, a, b) {
+create fn eval(op, a, b) {
     return match op {
         Op.Add(_) => a + b,
         Op.Sub(_) => a - b,
@@ -14,11 +14,11 @@ fn eval(op, a, b) {
     }
 }
 
-fn classify(n) {
+create fn classify(n) {
     return if (n > 0) "正数" else if (n == 0) "零" else "负数";
 }
 
-fn main(args) {
+create fn main(args) {
     println("eval Div = " + toStr(eval(Op.Div(Op), 10, 4)));
     println("eval Mul = " + toStr(eval(Op.Mul(Op), 6, 7)));
 

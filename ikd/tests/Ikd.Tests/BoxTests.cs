@@ -69,7 +69,7 @@ public static class BoxTests
     public static void ConstructAndCapacity()
     {
         AssertOut("Box\n24\n[2, 4, 3]\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(2, 4, 3);\n" +
             "    println(typeOf(b));\n" +
             "    println(toStr(b.capacity()));\n" +
@@ -83,12 +83,12 @@ public static class BoxTests
         // 参数个数：编译期报错
         foreach (var src in new[]
         {
-            "let b = Box(1, 2);",
-            "let b = Box(1, 2, 3, 4);",
+            "create let b = Box(1, 2);",
+            "create let b = Box(1, 2, 3, 4);",
         })
         {
             var (stdout, code) = Run(
-                "fn main(args) {\n    " + src + "\n    return 0;\n}");
+                "create fn main(args) {\n    " + src + "\n    return 0;\n}");
             Assert.Equal(-1, code, "应当编译失败: " + src + "\n" + stdout);
         }
 
@@ -100,7 +100,7 @@ public static class BoxTests
         })
         {
             var (stdout, code) = Run(
-                "fn main(args) {\n" +
+                "create fn main(args) {\n" +
                 "    try { " + src + " println(\"没抛\"); }\n" +
                 "    catch e { println(\"抛了\"); }\n" +
                 "    return 0;\n}");
@@ -113,8 +113,8 @@ public static class BoxTests
     public static void ConstructRejectsNegativeAtRuntime()
     {
         var (stdout, code) = Run(
-            "fn mk(w) { return Box(1, w, 3); }\n" +
-            "fn main(args) {\n" +
+            "create fn mk(w) { return Box(1, w, 3); }\n" +
+            "create fn main(args) {\n" +
             "    try { mk(-2); println(\"没抛\"); }\n" +
             "    catch e { println(\"抛了\"); }\n" +
             "    return 0;\n}");
@@ -129,7 +129,7 @@ public static class BoxTests
     {
         // Int=8, Bool=1, "AB"=16+2*2=20；容量 1000 → free = 971
         AssertOut("8\n9\n29\n971\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(10, 10, 10);\n" +
             "    b.put(42); println(toStr(b.used()));\n" +
             "    b.put(true); println(toStr(b.used()));\n" +
@@ -143,7 +143,7 @@ public static class BoxTests
     {
         // 容量 8：一个 Int 就满
         var (stdout, code) = Run(
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(2, 2, 2);\n" +
             "    b.put(1);\n" +
             "    try { b.put(2); println(\"没抛\"); }\n" +
@@ -157,7 +157,7 @@ public static class BoxTests
     public static void PutValueLargerThanWholeBoxThrows()
     {
         var (stdout, code) = Run(
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(1, 1, 1);   // 1 字节\n" +
             "    try { b.put(\"你好\"); println(\"没抛\"); }\n" +
             "    catch e { println(\"抛了\"); }\n" +
@@ -171,7 +171,7 @@ public static class BoxTests
     public static void CanFitAndIsFull()
     {
         AssertOut("true\nfalse\ntrue\nfalse\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(2, 2, 2);   // 8 字节\n" +
             "    println(toStr(b.canFit(7)));\n" +
             "    println(toStr(b.canFit(\"hello\")));   // 16+10=26 字节 > 8\n" +
@@ -187,7 +187,7 @@ public static class BoxTests
     public static void GetSetAndIndexers()
     {
         AssertOut("42\n42\n100\n100\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(3, 3, 3);\n" +
             "    b.put(42);\n" +
             "    println(toStr(b.get(0)));\n" +
@@ -202,7 +202,7 @@ public static class BoxTests
     public static void NegativeIndexWraps()
     {
         AssertOut("30\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(9, 9, 9);\n" +
             "    b.put(10); b.put(20); b.put(30);\n" +
             "    println(toStr(b[-1]));\n" +
@@ -213,7 +213,7 @@ public static class BoxTests
     public static void IndexOutOfRangeThrows()
     {
         var (stdout, code) = Run(
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(3, 3, 3);\n" +
             "    b.put(1);\n" +
             "    try { b.get(5); println(\"没抛\"); }\n" +
@@ -230,7 +230,7 @@ public static class BoxTests
     {
         // 容量 1 字节，装着 Bool；替换成 Int(8B) → OverflowError，且原值不变
         var (stdout, code) = Run(
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(1, 1, 1);\n" +
             "    b.put(true);\n" +
             "    try { b[0] = 123; println(\"没抛\"); }\n" +
@@ -248,7 +248,7 @@ public static class BoxTests
     public static void IterateWithFor()
     {
         AssertOut("3\n6\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(9, 9, 9);\n" +
             "    b.put(1); b.put(2); b.put(3);\n" +
             "    var sum = 0;\n" +
@@ -264,7 +264,7 @@ public static class BoxTests
     public static void RemoveAtFreesSpace()
     {
         AssertOut("11\n8\ntrue\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(3, 3, 3);   // 27 字节\n" +
             "    b.put(1); b.put(2); b.put(3);   // 24 字节\n" +
             "    let v = b.removeAt(2);\n" +
@@ -278,7 +278,7 @@ public static class BoxTests
     public static void RemoveAndClear()
     {
         AssertOut("true\n1\nfalse\n0\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(9, 9, 9);\n" +
             "    b.put(7); b.put(8);\n" +
             "    println(toStr(b.remove(7)));\n" +
@@ -295,7 +295,7 @@ public static class BoxTests
     public static void ContainsAndIndexOf()
     {
         AssertOut("true 1\nfalse -1\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(9, 9, 9);\n" +
             "    b.put(10); b.put(20); b.put(30);\n" +
             "    println(toStr(b.contains(20)) + \" \" + toStr(b.indexOf(20)));\n" +
@@ -307,7 +307,7 @@ public static class BoxTests
     public static void HigherOrderMethods()
     {
         AssertOut("[2, 4, 6]\n[3]\n6\n3\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(9, 9, 9);\n" +
             "    b.put(1); b.put(2); b.put(3);\n" +
             "    println(toStr(b.map(|x| x * 2)));\n" +
@@ -321,7 +321,7 @@ public static class BoxTests
     public static void ToListCopies()
     {
         AssertOut("[1, 2]\n[1, 2]\ntrue\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(9, 9, 9);\n" +
             "    b.put(1); b.put(2);\n" +
             "    let l = b.toList();\n" +
@@ -337,7 +337,7 @@ public static class BoxTests
     public static void HashDeterministicAndAlgoLengths()
     {
         AssertOut("64\n32\n40\n128\ntrue\ntrue\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(9, 9, 9);\n" +
             "    b.put(1); b.put(\"ab\");\n" +
             "    let h1 = b.Hash_ENCRYPTION();\n" +
@@ -354,7 +354,7 @@ public static class BoxTests
     public static void HashChangesWhenContentChanges()
     {
         AssertOut("true\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(9, 9, 9);\n" +
             "    b.put(1);\n" +
             "    let before = b.Hash_ENCRYPTION();\n" +
@@ -368,7 +368,7 @@ public static class BoxTests
     {
         // 同一批键值放进 Map，插入顺序不同 → 哈希一致
         AssertOut("true\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let m1 = Map(\"a\", 1, \"b\", 2);\n" +
             "    let m2 = Map();\n" +
             "    m2[\"b\"] = 2; m2[\"a\"] = 1;\n" +
@@ -384,7 +384,7 @@ public static class BoxTests
     public static void HashRejectsUnknownAlgo()
     {
         var (stdout, code) = Run(
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(1, 1, 1);\n" +
             "    try { b.Hash_ENCRYPTION(\"CRC32\"); println(\"没抛\"); }\n" +
             "    catch e { println(\"抛了\"); }\n" +
@@ -399,8 +399,8 @@ public static class BoxTests
     public static void IsBoxAndTypeAnnotation()
     {
         AssertOut("true\nfalse\n8\n",
-            "fn cap(b: Box): Int { return b.capacity(); }\n" +
-            "fn main(args) {\n" +
+            "create fn cap(b: Box): Int { return b.capacity(); }\n" +
+            "create fn main(args) {\n" +
             "    let b = Box(2, 2, 2);\n" +
             "    println(toStr(b is Box));\n" +
             "    println(toStr(b is List));\n" +
@@ -416,7 +416,7 @@ public static class BoxTests
             "class Box {\n" +
             "    fn hi(): Str { return \"user\"; }\n" +
             "}\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let b = Box();\n" +
             "    println(b.hi());\n" +
             "    println(toStr(b is Box));\n" +
@@ -428,7 +428,7 @@ public static class BoxTests
     {
         // 最多创建 20 个 Box，第 21 个报 RuntimeError
         var (stdout, code) = Run(
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    var made = 0;\n" +
             "    for i in range(0, 20) { let b = Box(1, 1, 1); made += 1; }\n" +
             "    try { let extra = Box(1, 1, 1); println(\"没抛\"); }\n" +
@@ -443,7 +443,7 @@ public static class BoxTests
     {
         // 内层 Box 自身按 sizeof = 24 + 16*项数 计入外层预算
         AssertOut("40\ntrue\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let inner = Box(1, 1, 1);\n" +
             "    inner.put(true);\n" +
             "    let outer = Box(9, 9, 9);\n" +

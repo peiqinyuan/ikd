@@ -27,7 +27,7 @@ class Quiet : Animal {
     override fn speak(): Str { return "..."; }
 }
 
-fn main(args) {
+create fn main(args) {
     let animals = [Dog("Rex"), Cat("Mimi"), Quiet("Noah")];
     for a in animals {
         println(a.describe());

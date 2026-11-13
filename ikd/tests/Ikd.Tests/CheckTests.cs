@@ -80,30 +80,30 @@ public static class CheckTests
 
     [Test]
     public static void LetRebindRejected()
-        => AssertCompileError("E3030", "fn main(args) { let x = 1; x = 2; return 0; }");
+        => AssertCompileError("E3030", "create fn main(args) { let x = 1; x = 2; return 0; }");
 
     [Test]
     public static void ConstRebindRejected()
-        => AssertCompileError("E3030", "fn main(args) { const x = 1; x = 2; return 0; }");
+        => AssertCompileError("E3030", "create fn main(args) { const x = 1; x = 2; return 0; }");
 
     [Test]
     public static void GlobalLetRebindRejected()
-        => AssertCompileError("E3030", "let x = 1;\nfn main(args) { x = 2; return 0; }");
+        => AssertCompileError("E3030", "create let x = 1;\ncreate fn main(args) { x = 2; return 0; }");
 
     [Test]
     public static void CapturedLetRebindRejected()
         => AssertCompileError("E3030",
-            "fn main(args) { let x = 1; let f = fn (v) { x = v }; return 0; }");
+            "create fn main(args) { let x = 1; let f = fn (v) { x = v }; return 0; }");
 
     [Test]
     public static void VarRebindAllowed()
         => AssertOut("2\n",
-            "fn main(args) { var x = 1; x = x + 1; println(toStr(x)); return 0; }");
+            "create fn main(args) { var x = 1; x = x + 1; println(toStr(x)); return 0; }");
 
     [Test]
     public static void GlobalVarRebindAllowed()
         => AssertOut("2\n",
-            "var g = 1;\nfn main(args) { g = g + 1; println(toStr(g)); return 0; }");
+            "create var g = 1;\ncreate fn main(args) { g = g + 1; println(toStr(g)); return 0; }");
 
     [Test]
     public static void LetFieldStillAssignableInInit()
@@ -112,33 +112,33 @@ public static class CheckTests
                 let v: Int;
                 init() { this.v = 7; }
             }
-            fn main(args) { println(toStr(P().v)); return 0; }
+            create fn main(args) { println(toStr(P().v)); return 0; }
             """);
 
     // ---------------- 返回值 / return 位置 ----------------
 
     [Test]
     public static void MissingReturnReported()
-        => AssertCompileError("E3026", "fn f(): Int { if (true) { return 1; } }");
+        => AssertCompileError("E3026", "create fn f(): Int { if (true) { return 1; } }");
 
     [Test]
     public static void MissingReturnInEmptyElseReported()
-        => AssertCompileError("E3026", "fn f(): Int { if (true) { return 1; } else { } }");
+        => AssertCompileError("E3026", "create fn f(): Int { if (true) { return 1; } else { } }");
 
     [Test]
     public static void IfElseBothReturnOk()
         => AssertOut("1\n", """
-            fn pick(n: Int): Int {
+            create fn pick(n: Int): Int {
                 if (n > 0) { return 1; } else { return 2; }
             }
-            fn main(args) { println(toStr(pick(1))); return 0; }
+            create fn main(args) { println(toStr(pick(1))); return 0; }
             """);
 
     [Test]
     public static void ThrowInsteadOfReturnOk()
         => AssertOut("caught\n", """
-            fn stop(): Int { throw "boom"; }
-            fn main(args) {
+            create fn stop(): Int { throw "boom"; }
+            create fn main(args) {
                 try { stop(); } catch e { println("caught"); }
                 return 0;
             }
@@ -153,7 +153,7 @@ public static class CheckTests
     [Test]
     public static void UnreachableAfterReturnWarned()
     {
-        var result = Compilation.CompileSource("fn f() { return 1; println(\"no\"); }");
+        var result = Compilation.CompileSource("create fn f() { return 1; println(\"no\"); }");
         string text = string.Join("\n", result.Diagnostics.Items.Select(d => d.ToString()));
         Assert.Contains("E3027", text);
         Assert.Contains("警告", text);
@@ -166,7 +166,7 @@ public static class CheckTests
     public static void GenericClassArityMismatchReported()
         => AssertCompileError("E3022", """
             class Box<T> { }
-            fn main(args) {
+            create fn main(args) {
                 let b: Box = null;
                 return 0;
             }
@@ -177,7 +177,7 @@ public static class CheckTests
     {
         var result = Compilation.CompileSource("""
             class Box<T> { }
-            fn main(args) {
+            create fn main(args) {
                 let b: Box<Int> = null;
                 return 0;
             }
@@ -189,7 +189,7 @@ public static class CheckTests
     public static void PlainClassArityMismatchReported()
         => AssertCompileError("E3022", """
             class Plain { }
-            fn main(args) {
+            create fn main(args) {
                 let p: Plain<Int> = null;
                 return 0;
             }
@@ -198,7 +198,7 @@ public static class CheckTests
     [Test]
     public static void ListArityMismatchReported()
         => AssertCompileError("E3022", """
-            fn main(args) {
+            create fn main(args) {
                 let xs: List<Int, Str> = [];
                 return 0;
             }
@@ -207,7 +207,7 @@ public static class CheckTests
     [Test]
     public static void MapArityMismatchReported()
         => AssertCompileError("E3022", """
-            fn main(args) {
+            create fn main(args) {
                 let m: Map<Int> = {};
                 return 0;
             }
@@ -216,7 +216,7 @@ public static class CheckTests
     [Test]
     public static void BuiltinBoxArityMismatchReported()
         => AssertCompileError("E3022", """
-            fn main(args) {
+            create fn main(args) {
                 let b: Box<Int> = null;
                 return 0;
             }
@@ -239,7 +239,7 @@ public static class CheckTests
     {
         using var dir = new TempDir();
         string file = System.IO.Path.Combine(dir.Path, "bom.ikd");
-        byte[] body = new UTF8Encoding(false).GetBytes("fn main(args) { return 0; }");
+        byte[] body = new UTF8Encoding(false).GetBytes("create fn main(args) { return 0; }");
         File.WriteAllBytes(file, new byte[] { 0xEF, 0xBB, 0xBF }.Concat(body).ToArray());
         var result = Compilation.CompileFile(file);
         Assert.True(result.Success, string.Join("\n", result.Diagnostics.Items));
@@ -252,10 +252,10 @@ public static class CheckTests
     {
         using var dir = new TempDir();
         File.WriteAllText(System.IO.Path.Combine(dir.Path, "lib.ikd"),
-            "fn hidden() { return 1; }\n", new UTF8Encoding(false));
+            "create fn hidden() { return 1; }\n", new UTF8Encoding(false));
         string main = System.IO.Path.Combine(dir.Path, "main.ikd");
         File.WriteAllText(main,
-            "import \"lib\";\nfn main(args) { println(toStr(lib.hidden())); return 0; }\n",
+            "import \"lib\";\ncreate fn main(args) { println(toStr(lib.hidden())); return 0; }\n",
             new UTF8Encoding(false));
 
         var (output, code) = RunFile(main);
@@ -268,10 +268,10 @@ public static class CheckTests
     {
         using var dir = new TempDir();
         File.WriteAllText(System.IO.Path.Combine(dir.Path, "lib.ikd"),
-            "pub fn shown(): Int { return 42; }\n", new UTF8Encoding(false));
+            "create pub fn shown(): Int { return 42; }\n", new UTF8Encoding(false));
         string main = System.IO.Path.Combine(dir.Path, "main.ikd");
         File.WriteAllText(main,
-            "import \"lib\";\nfn main(args) { println(toStr(lib.shown())); return 0; }\n",
+            "import \"lib\";\ncreate fn main(args) { println(toStr(lib.shown())); return 0; }\n",
             new UTF8Encoding(false));
 
         var (output, code) = RunFile(main);

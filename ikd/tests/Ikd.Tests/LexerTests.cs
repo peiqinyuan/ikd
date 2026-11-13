@@ -193,7 +193,7 @@ public static class LexerTests
     [Test]
     public static void UnexpectedCharacterReports()
     {
-        var (_, bag) = Lex("let x = #");
+        var (_, bag) = Lex("create let x = #");
         Assert.True(bag.HasErrors);
         Assert.Equal(ErrorCode.UnexpectedCharacter, bag.First().Code);
         Assert.Contains("意外的字符", bag.First().Message);

@@ -67,7 +67,7 @@ public static class PointerTests
     public static void WritesThroughListElement()
     {
         AssertOut("10\n99\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let xs = [10, 20, 30];\n" +
             "    let p = ptr.of(\"Int\", xs, 0);\n" +
             "    println(toStr(ptr.get(p)));\n" +
@@ -81,7 +81,7 @@ public static class PointerTests
     {
         AssertOut("7,9\nInt\n",
             "class Point { var x: Int; var y: Int; }\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let pt = Point();\n" +
             "    let px = ptr.field(pt, \"x\");\n" +
             "    let py = ptr.field(pt, \"y\");\n" +
@@ -96,7 +96,7 @@ public static class PointerTests
     public static void ArithmeticMovesByElement()
     {
         AssertOut("20\n30\n1\n10\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let xs = [10, 20, 30];\n" +
             "    let p = ptr.of(\"Int\", xs, 0);\n" +
             "    let q = ptr.add(p, 1);\n" +
@@ -112,7 +112,7 @@ public static class PointerTests
     public static void NullDerefThrows()
     {
         AssertOut("null\ntrue\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let np = ptr.of(\"Int\", null, 0);\n" +
             "    println(toStr(np));\n" +
             "    try { ptr.get(np); } catch e { println(toStr(e).startsWith(\"NullReferenceError\")); }\n" +
@@ -123,7 +123,7 @@ public static class PointerTests
     public static void OutOfRangeThrows()
     {
         AssertOut("IndexError: 下标 9 超出范围 (长度 3)\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let xs = [1, 2, 3];\n" +
             "    try { ptr.get(ptr.of(\"Int\", xs, 9)); }\n" +
             "    catch e { println(toStr(e)); }\n" +
@@ -134,7 +134,7 @@ public static class PointerTests
     public static void DiffAcrossStoresThrows()
     {
         AssertOut("true\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let a = [1, 2];\n" +
             "    let b = [1, 2];\n" +
             "    let pa = ptr.of(\"Int\", a, 0);\n" +
@@ -149,7 +149,7 @@ public static class PointerTests
     {
         AssertOut("true\n",
             "struct P { x: Int; y: Int; }\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let p = P(1, 2);\n" +
             "    let px = ptr.field(p, \"x\");\n" +
             "    try { ptr.set(px, 9); }\n" +
@@ -161,7 +161,7 @@ public static class PointerTests
     public static void ElementTypeTagComesFromValue()
     {
         AssertOut("Ptr<Float>\nFloat\nPtr<Str>\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let xs = [1.5];\n" +
             "    let p = ptr.of(null, xs, 0);\n" +
             "    println(toStr(p));\n" +

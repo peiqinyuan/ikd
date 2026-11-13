@@ -47,7 +47,7 @@ public static class BitwiseTests
     [Test]
     public static void BasicOps()
         => AssertOut("2 7 5 -8 1024 -4\n", """
-            fn main(args) {
+            create fn main(args) {
                 println(toStr(6 & 3) + " " + toStr(6 | 3) + " " + toStr(6 ^ 3) + " " +
                         toStr(~7) + " " + toStr(1 << 10) + " " + toStr(-8 >> 1));
                 return 0;
@@ -57,7 +57,7 @@ public static class BitwiseTests
     [Test]
     public static void Precedence()
         => AssertOut("3 0 24 8 true\n", """
-            fn main(args) {
+            create fn main(args) {
                 println(toStr(1 | 2 & 3) + " " + toStr(1 ^ 3 & 1) + " " +
                         toStr(1 + 2 << 3) + " " + toStr(1 << 2 + 1) + " " +
                         toStr((1 | 2) == 3));
@@ -68,7 +68,7 @@ public static class BitwiseTests
     [Test]
     public static void CompoundAssignment()
         => AssertOut("25\n", """
-            fn main(args) {
+            create fn main(args) {
                 var x = 1;
                 x |= 2;
                 x <<= 3;
@@ -82,7 +82,7 @@ public static class BitwiseTests
     [Test]
     public static void ShiftEdges()
         => AssertOut("0 -1\n", """
-            fn main(args) {
+            create fn main(args) {
                 println(toStr(1 << 64) + " " + toStr(-1 >> 64));
                 return 0;
             }
@@ -91,7 +91,7 @@ public static class BitwiseTests
     [Test]
     public static void NegativeShiftRejected()
         => AssertRuntimeError("位移位数不能为负", """
-            fn main(args) {
+            create fn main(args) {
                 println(toStr(1 << -1));
                 return 0;
             }
@@ -100,7 +100,7 @@ public static class BitwiseTests
     [Test]
     public static void NonIntRejected()
         => AssertRuntimeError("需要两个 Int", """
-            fn main(args) {
+            create fn main(args) {
                 println(toStr(1 & "a"));
                 return 0;
             }

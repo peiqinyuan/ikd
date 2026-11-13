@@ -88,7 +88,7 @@ public static class VirtualOverrideTests
                 override fn name(): Str { return "circle"; }
                 override fn area(): Float { return 3.14; }
             }
-            fn main(args) {
+            create fn main(args) {
                 let s = Circle();
                 println(s.name());
                 println(s.describe());
@@ -106,7 +106,7 @@ public static class VirtualOverrideTests
             class Dog : Animal {
                 override fn speak(): Str { return "woof"; }
             }
-            fn main(args) { println(Dog().speak()); return 0; }
+            create fn main(args) { println(Dog().speak()); return 0; }
             """);
 
     [Test]
@@ -122,7 +122,7 @@ public static class VirtualOverrideTests
             class C : B {
                 override fn f(): Str { return "C"; }
             }
-            fn main(args) {
+            create fn main(args) {
                 let a = A();
                 let b = B();
                 let c = C();
@@ -142,7 +142,7 @@ public static class VirtualOverrideTests
             class Sub : Base {
                 override fn greet(): Str { return "sub+" + super.greet(); }
             }
-            fn main(args) { println(Sub().greet()); return 0; }
+            create fn main(args) { println(Sub().greet()); return 0; }
             """);
 
     [Test]
@@ -153,7 +153,7 @@ public static class VirtualOverrideTests
             class Dog : Speak {
                 fn speak(): Str { return "woof"; }
             }
-            fn main(args) { println(Dog().speak()); return 0; }
+            create fn main(args) { println(Dog().speak()); return 0; }
             """);
 
     [Test]
@@ -164,7 +164,7 @@ public static class VirtualOverrideTests
             class Dog : Speak {
                 override fn speak(): Str { return "woof"; }
             }
-            fn main(args) { println(Dog().speak()); return 0; }
+            create fn main(args) { println(Dog().speak()); return 0; }
             """);
 
     [Test]
@@ -178,7 +178,7 @@ public static class VirtualOverrideTests
             class B : A {
                 override fn f(): Str { return "B"; }
             }
-            fn main(args) {
+            create fn main(args) {
                 let a = B();
                 println(a.g());
                 return 0;
@@ -278,7 +278,7 @@ public static class VirtualOverrideTests
 
     [Test]
     public static void VirtualOnLocalVar()
-        => assertError("E2011", "fn main(args) { virtual let x = 1; return 0; }");
+        => assertError("E2011", "create fn main(args) { virtual let x = 1; return 0; }");
 
     [Test]
     public static void VirtualOnClassDecl()

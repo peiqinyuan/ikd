@@ -9,7 +9,7 @@ class Vec2 {
     var y: Float;
 }
 
-fn main(args) {
+create fn main(args) {
     // 1) 指向列表元素
     let xs = [10, 20, 30];
     let p = ptr.of("Int", xs, 0);

@@ -64,7 +64,7 @@ public static class StructTests
     public static void ConstructAndInspect()
         => AssertOut("1,2\nPoint\ntrue false\n48\n", """
             struct Point { x: Int; y: Int; }
-            fn main(args) {
+            create fn main(args) {
                 let p = Point(1, 2);
                 println(toStr(p.x) + "," + toStr(p.y));
                 println(typeOf(p));
@@ -78,7 +78,7 @@ public static class StructTests
     public static void FieldsAreReadOnly()
         => AssertOutContains("只读", """
             struct P { x: Int; }
-            fn main(args) {
+            create fn main(args) {
                 let p = P(1);
                 try {
                     p.x = 2;
@@ -94,7 +94,7 @@ public static class StructTests
     public static void StructuralEquality()
         => AssertOut("true false true\ntrue\n", """
             struct P { x: Int; y: Str; }
-            fn main(args) {
+            create fn main(args) {
                 let a = P(1, "s");
                 let b = P(1, "s");
                 let c = P(2, "s");
@@ -109,7 +109,7 @@ public static class StructTests
         => AssertOut("true\nfalse\n", """
             struct P { x: Int; }
             struct Q { p: P; name: Str; }
-            fn main(args) {
+            create fn main(args) {
                 println(toStr(Q(P(1), "a") == Q(P(1), "a")));
                 println(toStr(Q(P(1), "a") == Q(P(2), "a")));
                 return 0;
@@ -120,7 +120,7 @@ public static class StructTests
     public static void NotIterable()
         => AssertRuntimeError("不可迭代", """
             struct P { x: Int; }
-            fn main(args) {
+            create fn main(args) {
                 for v in P(1) { println(toStr(v)); }
                 return 0;
             }
@@ -130,7 +130,7 @@ public static class StructTests
     public static void WrongArityReported()
         => AssertCompileError("E3004", """
             struct P { x: Int; y: Int; }
-            fn main(args) {
+            create fn main(args) {
                 let p = P(1);
                 return 0;
             }
@@ -141,7 +141,7 @@ public static class StructTests
         => AssertCompileError("E3010", """
             struct P { x: Int; }
             class C : P { }
-            fn main(args) { return 0; }
+            create fn main(args) { return 0; }
             """);
 
     [Test]
@@ -151,20 +151,20 @@ public static class StructTests
                 x: Int;
                 fn f() { return 1; }
             }
-            fn main(args) { return 0; }
+            create fn main(args) { return 0; }
             """);
 
     [Test]
     public static void DefaultValueRejected()
         => AssertCompileError("E2011", """
             struct P { x: Int = 1; }
-            fn main(args) { return 0; }
+            create fn main(args) { return 0; }
             """);
 
     [Test]
     public static void DuplicateFieldReported()
         => AssertCompileError("E3008", """
             struct P { x: Int; x: Str; }
-            fn main(args) { return 0; }
+            create fn main(args) { return 0; }
             """);
 }

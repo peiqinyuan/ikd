@@ -9,7 +9,7 @@ struct Segment {
     to: Point;
 }
 
-fn main(args) {
+create fn main(args) {
     let a = Point(1, 2);
     let b = Point(1, 2);
     let c = Point(3, 4);

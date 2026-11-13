@@ -10,29 +10,29 @@ pub struct Token {
 
 // ---- 字符分类（按码点近似，与 char.IsXxx 对齐到 ASCII 范围）----
 
-fn isDigit(cp) { return cp >= 48 && cp <= 57; }
+create fn isDigit(cp) { return cp >= 48 && cp <= 57; }
 
-fn isHexDigit(cp) {
+create fn isHexDigit(cp) {
     return isDigit(cp) || (cp >= 97 && cp <= 102) || (cp >= 65 && cp <= 70);
 }
 
-fn isAsciiLetter(cp) {
+create fn isAsciiLetter(cp) {
     return (cp >= 97 && cp <= 122) || (cp >= 65 && cp <= 90);
 }
 
-fn isIdentStart(cp) { return isAsciiLetter(cp) || cp == 95 || cp >= 128; }
-fn isIdentPart(cp) { return isIdentStart(cp) || isDigit(cp); }
+create fn isIdentStart(cp) { return isAsciiLetter(cp) || cp == 95 || cp >= 128; }
+create fn isIdentPart(cp) { return isIdentStart(cp) || isDigit(cp); }
 
-fn isWhite(cp) { return cp == 32 || (cp >= 9 && cp <= 13); }
+create fn isWhite(cp) { return cp == 32 || (cp >= 9 && cp <= 13); }
 
-fn hexVal(cp) {
+create fn hexVal(cp) {
     if (isDigit(cp)) { return cp - 48; }
     if (cp >= 97 && cp <= 102) { return cp - 87; }
     if (cp >= 65 && cp <= 70) { return cp - 55; }
     return 0;
 }
 
-let keywords = {
+create let keywords = {
     "class": "Class", "struct": "Struct", "interface": "Interface",
     "enum": "Enum", "fn": "Fn", "let": "Let", "var": "Var",
     "const": "Const", "if": "If", "else": "Else", "while": "While",
@@ -362,7 +362,7 @@ class Lexer {
 }
 
 // 返回 { tokens: List<Token>, errors: List<Str> }
-pub fn tokenize(src) {
+create pub fn tokenize(src) {
     let lx = Lexer(src);
     let tokens = lx.all();
     return {"tokens": tokens, "errors": lx.errors};

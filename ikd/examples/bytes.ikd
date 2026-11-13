@@ -1,6 +1,6 @@
 import "std.io";
 
-fn u32le(n) {
+create fn u32le(n) {
     let b = [];
     b.push(n % 256);
     b.push((n / 256) % 256);
@@ -9,7 +9,7 @@ fn u32le(n) {
     return b;
 }
 
-fn main(args) {
+create fn main(args) {
     println("== ord / chr ==");
     println(toStr(ord("A")));          // 65
     println(toStr(ord("中")));         // 20013

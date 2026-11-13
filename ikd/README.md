@@ -20,7 +20,7 @@ ikd new myapp
 Hello：
 
 ```ikd
-fn main(args) {
+create fn main(args) {
     println("Hello, ikd!");
     return 0;
 }
@@ -44,7 +44,7 @@ class Dog : Animal {
     override fn speak(): Str { return "汪"; }
 }
 
-fn main(args) {
+create fn main(args) {
     let a: Speak = Dog("旺财");
     println(a.speak());
     return 0;

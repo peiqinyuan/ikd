@@ -122,7 +122,7 @@ public sealed class Parser
         while (!AtEnd)
         {
             int before = _index;
-            var stmt = ParseStatement();
+            var stmt = ParseStatement(topLevel: true);
             if (stmt is not null) unit.Statements.Add(stmt);
             Match(TokenKind.Semicolon);
             if (_index == before) Advance(); // 保证前进
@@ -166,14 +166,14 @@ public sealed class Parser
 
     // ---------------- 语句 ----------------
 
-    public Statement? ParseStatement()
+    public Statement? ParseStatement(bool topLevel = false)
     {
         // label: stmt
         if (Current.Kind == TokenKind.Identifier && Peek().Kind == TokenKind.Colon)
         {
             var labelTok = Advance();
             Advance(); // ':'
-            var inner = ParseStatement();
+            var inner = ParseStatement(topLevel);
             if (inner is null)
             {
                 _bag.Report(ErrorCode.ExpectedStatement, labelTok.Span,
@@ -187,6 +187,18 @@ public sealed class Parser
                 Body = inner,
                 Span = new TextSpan(labelTok.Start, inner.Span.End - labelTok.Start),
             };
+        }
+
+        // create：模块顶层的变量/函数定义前缀（上下文关键字）
+        if (IsCreatePrefix())
+        {
+            var kw = Advance();
+            if (!topLevel)
+                _bag.Report(ErrorCode.MisplacedKeyword, kw.Span,
+                    "'create' 只能用于模块顶层的变量/函数定义");
+            if (CheckAny(TokenKind.Pub, TokenKind.Static, TokenKind.Override, TokenKind.Abstract, TokenKind.Virtual))
+                return ParseCreateTarget(ParseModifiers(), kw);
+            return ParseCreateTarget(new MemberModifiers(), kw);
         }
 
         switch (Current.Kind)
@@ -209,6 +221,9 @@ public sealed class Parser
             case TokenKind.Let:
             case TokenKind.Var:
             case TokenKind.Const:
+                if (topLevel)
+                    _bag.Report(ErrorCode.MissingCreate, CurrentSpan,
+                        "模块顶层的定义需要 'create' 前缀，例如 'create let x = 1'");
                 return ParseVarDecl();
             case TokenKind.If:
                 return ParseIf();
@@ -241,22 +256,56 @@ public sealed class Parser
             case TokenKind.Override:
             case TokenKind.Abstract:
             case TokenKind.Virtual:
-                return ParseModifiedDeclaration();
+                return ParseModifiedDeclaration(topLevel);
             case TokenKind.Fn when Peek().Kind == TokenKind.LParen:
                 return ParseExpressionStatement();
             case TokenKind.Fn:
-                return ParseModifiedDeclaration();
+                if (topLevel)
+                    _bag.Report(ErrorCode.MissingCreate, CurrentSpan,
+                        "模块顶层的函数定义需要 'create' 前缀，例如 'create fn main(args) {...}'");
+                return ParseModifiedDeclaration(topLevel);
             default:
                 return ParseExpressionStatement();
         }
     }
 
-    private Statement ParseModifiedDeclaration()
+    /// <summary>语句开头的 create 前缀（上下文关键字：后接定义关键字才算）。</summary>
+    private bool IsCreatePrefix()
+    {
+        if (Current.Kind != TokenKind.Identifier || (Current.Value as string) != "create") return false;
+        return Peek().Kind is TokenKind.Let or TokenKind.Var or TokenKind.Const or TokenKind.Fn or
+            TokenKind.Pub or TokenKind.Static or TokenKind.Override or TokenKind.Abstract or TokenKind.Virtual;
+    }
+
+    private Statement ParseCreateTarget(MemberModifiers mods, Token kw)
+    {
+        switch (Current.Kind)
+        {
+            case TokenKind.Let:
+            case TokenKind.Var:
+            case TokenKind.Const:
+                if (mods.Span.Length > 0)
+                    _bag.Report(ErrorCode.MisplacedKeyword, mods.Span,
+                        "变量定义只能使用 'create'，不能带 pub 等修饰符");
+                return ParseVarDecl();
+            case TokenKind.Fn:
+                return ParseFnDecl(mods);
+            default:
+                _bag.Report(ErrorCode.MissingCreate, CurrentSpan,
+                    $"'create' 之后应为 let / var / const / fn，但读到 {Current.Kind.Display()}");
+                return ParseExpressionStatement();
+        }
+    }
+
+    private Statement ParseModifiedDeclaration(bool topLevel = false)
     {
         var mods = ParseModifiers();
         switch (Current.Kind)
         {
             case TokenKind.Fn:
+                if (topLevel)
+                    _bag.Report(ErrorCode.MissingCreate, CurrentSpan,
+                        "模块顶层的函数定义需要 'create' 前缀，例如 'create pub fn f() {...}'");
                 if (mods.IsVirtual || mods.IsOverride || mods.IsAbstract)
                     _bag.Report(ErrorCode.MisplacedKeyword, mods.Span,
                         "顶层函数不能使用 virtual / override / abstract 修饰");

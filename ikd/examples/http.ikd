@@ -1,6 +1,6 @@
 import "std.http";
 
-fn fetch(url) {
+create fn fetch(url) {
     let r = http.request("GET", url, null, null, 10);
     if (!r.get("ok")) {
         println("  失败 status=" + toStr(r.get("status")) +
@@ -11,7 +11,7 @@ fn fetch(url) {
     return r;
 }
 
-fn main(args) {
+create fn main(args) {
     println("== 基础请求 ==");
     let r = fetch("https://www.example.com/");
     if (r != null) {

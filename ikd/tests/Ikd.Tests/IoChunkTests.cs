@@ -67,7 +67,7 @@ public static class IoChunkTests
 
         AssertOut("[2, 3, 4]\n[4, 5]\n[]\n",
             "import \"std.io\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             $"    println(toStr(io.readBytesAt({Lit(f)}, 1, 3)));\n" +
             $"    println(toStr(io.readBytesAt({Lit(f)}, 3, 99)));\n" +
             $"    println(toStr(io.readBytesAt({Lit(f)}, 99, 3)));\n" +
@@ -85,7 +85,7 @@ public static class IoChunkTests
 
         AssertOut("3 [9, 1, 2, 3]\n",
             "import \"std.io\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             $"    let n = io.appendFile({Lit(dst)}, {Lit(src)});\n" +
             $"    println(toStr(n) + \" \" + toStr(io.readBytes({Lit(dst)})));\n" +
             "    return 0;\n}\n");
@@ -100,7 +100,7 @@ public static class IoChunkTests
 
         AssertRuntimeError("offset 不能为负",
             "import \"std.io\";\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             $"    io.readBytesAt({Lit(f)}, -1, 1);\n" +
             "    return 0;\n}\n");
     }

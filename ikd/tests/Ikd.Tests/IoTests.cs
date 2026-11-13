@@ -78,7 +78,7 @@ public static class IoTests
         string f = Path.Combine(dir, "a.txt");
         AssertOut("你好, ikd\ntrue\n",
             ImportIo +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    io.writeText(" + Lit(f) + ", \"你好, ikd\");\n" +
             "    println(io.readText(" + Lit(f) + "));\n" +
             "    println(toStr(io.readText(" + Lit(f) + ") == \"你好, ikd\"));\n" +
@@ -93,7 +93,7 @@ public static class IoTests
         string f = Path.Combine(dir, "x", "y", "b.txt");
         AssertOut("deep\n",
             ImportIo +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    io.writeText(" + Lit(f) + ", \"deep\");\n" +
             "    println(io.readText(" + Lit(f) + "));\n" +
             "    return 0;\n}");
@@ -107,7 +107,7 @@ public static class IoTests
         string f = Path.Combine(dir, "l.txt");
         AssertOut("3\na\nb\nc\n",
             ImportIo +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    io.writeText(" + Lit(f) + ", \"a\\nb\\r\\nc\");\n" +
             "    let lines = io.readLines(" + Lit(f) + ");\n" +
             "    println(toStr(len(lines)));\n" +
@@ -123,7 +123,7 @@ public static class IoTests
         string f = Path.Combine(dir, "log.txt");
         AssertOut("one\none\n\n8\n",
             ImportIo +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    io.writeText(" + Lit(f) + ", \"one\\n\");\n" +
             "    io.appendText(" + Lit(f) + ", \"one\\n\");\n" +
             "    println(io.readText(" + Lit(f) + "));\n" +
@@ -140,7 +140,7 @@ public static class IoTests
         File.WriteAllText(f, "x", new UTF8Encoding(false));
         AssertOut("true\ntrue\nfalse\nfalse\ntrue\nfalse\n",
             ImportIo +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let p = " + Lit(f) + ";\n" +
             "    println(toStr(io.exists(p)));\n" +
             "    println(toStr(io.isFile(p)));\n" +
@@ -159,7 +159,7 @@ public static class IoTests
         string sub = Path.Combine(dir, "deep", "nested");
         AssertOut("true\nfalse\ntrue\n",
             ImportIo +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let p = " + Lit(sub) + ";\n" +
             "    println(toStr(io.makeDir(p)));\n" +
             "    println(toStr(io.makeDir(p)));\n" +
@@ -177,7 +177,7 @@ public static class IoTests
         Directory.CreateDirectory(Path.Combine(dir, "zsub"));
         AssertOut("a.txt\nb.txt\nzsub\n3\n",
             ImportIo +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let items = io.listDir(" + Lit(dir) + ");\n" +
             "    for n in items { println(n); }\n" +
             "    println(toStr(len(items)));\n" +
@@ -192,7 +192,7 @@ public static class IoTests
         string f = Path.Combine(dir, "gone.txt");
         AssertOut("true\nfalse\ntrue\n",
             ImportIo +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let p = " + Lit(f) + ";\n" +
             "    io.writeText(p, \"x\");\n" +
             "    println(toStr(io.delete(p)));\n" +
@@ -211,7 +211,7 @@ public static class IoTests
         File.WriteAllText(Path.Combine(sub, "f.txt"), "1", new UTF8Encoding(false));
         var (stdout, code) = Run(
             ImportIo +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    try {\n" +
             "        io.delete(" + Lit(sub) + ");\n" +
             "        println(\"没有报错\");\n" +
@@ -236,7 +236,7 @@ public static class IoTests
         string moved = Path.Combine(dir, "moved.txt");
         AssertOut("11\nhel\nhel\nfalse\n",
             ImportIo +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    io.writeText(" + Lit(src) + ", \"hello world\");\n" +
             "    let n = io.copy(" + Lit(src) + ", " + Lit(dst) + ");\n" +
             "    println(toStr(n));\n" +
@@ -256,7 +256,7 @@ public static class IoTests
         AssertOut("hello.ikd\nhello\n.ikd\n" +
             "true\ntrue\ntrue\n",
             ImportIo +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let p = " + Lit(f) + ";\n" +
             "    println(io.fileName(p));\n" +
             "    println(io.baseName(p));\n" +
@@ -275,7 +275,7 @@ public static class IoTests
         string missing = Path.Combine(dir, "nope.txt");
         AssertOut("IOError: 找不到文件 " + missing + "\nfalse\n",
             ImportIo +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    try { println(io.readText(" + Lit(missing) + ")); }\n" +
             "    catch e { println(toStr(e)); }\n" +
             "    println(toStr(io.exists(" + Lit(missing) + ")));\n" +
@@ -289,7 +289,7 @@ public static class IoTests
         string dir = NewDir();
         string f = Path.Combine(dir, "p.txt");
         AssertOut("prelude ok\n10\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    writeText(" + Lit(f) + ", \"prelude ok\");\n" +
             "    println(readText(" + Lit(f) + "));\n" +
             "    println(toStr(len(readText(" + Lit(f) + "))));\n" +
@@ -300,7 +300,7 @@ public static class IoTests
     [Test]
     public static void PathMustBeString()
     {
-        var (stdout, code) = Run(ImportIo + "fn main(args) { return io.readText(123); }");
+        var (stdout, code) = Run(ImportIo + "create fn main(args) { return io.readText(123); }");
         Assert.True(code != 0, "路径不是 Str 应报运行时错误: " + stdout);
         Assert.True(stdout.Contains("Str", StringComparison.Ordinal), stdout);
     }
@@ -308,7 +308,7 @@ public static class IoTests
     [Test]
     public static void EmptyPathRejected()
     {
-        var (stdout, code) = Run(ImportIo + "fn main(args) { return io.writeText(\"\", \"x\"); }");
+        var (stdout, code) = Run(ImportIo + "create fn main(args) { return io.writeText(\"\", \"x\"); }");
         Assert.True(code != 0, "空路径应报运行时错误: " + stdout);
         Assert.True(stdout.Contains("不能为空", StringComparison.Ordinal), stdout);
     }
@@ -316,7 +316,7 @@ public static class IoTests
     [Test]
     public static void PreludeArityIsCheckedAtCompileTime()
     {
-        var (stdout, _) = Run("fn main(args) { return readText(); }");
+        var (stdout, _) = Run("create fn main(args) { return readText(); }");
         Assert.True(stdout.Contains("E3004", StringComparison.Ordinal), stdout);
     }
 }

@@ -1,8 +1,8 @@
-fn boom() {
+create fn boom() {
     throw "爆炸了";
 }
 
-fn main(args) {
+create fn main(args) {
     try {
         boom();
         println("不会执行到这里");

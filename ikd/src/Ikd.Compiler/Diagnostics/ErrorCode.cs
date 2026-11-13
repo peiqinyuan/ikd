@@ -23,6 +23,7 @@ public enum ErrorCode
     ExpectedPattern = 2009,
     DuplicateModifier = 2010,
     MisplacedKeyword = 2011,
+    MissingCreate = 2012,
 
     // ---- 语义/类型 3xxx ----
     UndefinedName = 3001,

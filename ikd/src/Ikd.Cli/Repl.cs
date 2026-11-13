@@ -87,15 +87,15 @@ internal static class Repl
         string source;
         if (decl)
         {
-            source = history + snippet + "\nfn main(args) { return 0; }\n";
+            source = history + snippet + "\ncreate fn main(args) { return 0; }\n";
         }
         else if (LooksLikePrintCall(snippet))
         {
-            source = history + "fn main(args) {\n" + snippet + "\nreturn 0;\n}\n";
+            source = history + "create fn main(args) {\n" + snippet + "\nreturn 0;\n}\n";
         }
         else
         {
-            source = history + "fn main(args) {\nprintln(toStr((" + StripSemi(snippet) + ")));\nreturn 0;\n}\n";
+            source = history + "create fn main(args) {\nprintln(toStr((" + StripSemi(snippet) + ")));\nreturn 0;\n}\n";
         }
 
         var result = Compilation.CompileSource(source, "<repl>");

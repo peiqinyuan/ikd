@@ -1,4 +1,4 @@
-fn main(args) {
+create fn main(args) {
     // 1. 创建 Box：容量 = 2*2*2 = 8 字节
     let b = Box(2, 2, 2);
     println(typeOf(b));

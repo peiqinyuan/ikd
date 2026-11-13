@@ -35,28 +35,32 @@
 ## 变量与函数
 
 ```ikd
-let x = 1          // 绑定后不可再赋给这个名字（字段语义见类）
-var y: Int = 2     // 可变
-const K = 3
+create let x = 1          // 绑定后不可再赋给这个名字（字段语义见类）
+create var y: Int = 2     // 可变
+create const K = 3
 
-fn add(a: Int, b: Int): Int {
+create fn add(a: Int, b: Int): Int {
     return a + b
 }
 
-fn greet(name) {          // 省略返回类型视为 Void
+create fn greet(name) {          // 省略返回类型视为 Void
     println("hi " + name)
 }
 ```
 
-入口为 `fn main(args)`。`args` 是 `List<Str>`。`main` 若返回 `Int`，作为进程退出码。
+入口为 `create fn main(args)`。`args` 是 `List<Str>`。`main` 若返回 `Int`，作为进程退出码。
+
+**`create` 是模块顶层定义的必需前缀**：顶层的 `let` / `var` / `const` / `fn` 必须写成 `create let` / `create var` / `create const` / `create fn`（有修饰符时 `create pub fn`，`create` 在最前）；漏写报 `E2012`。函数体内局部的 `let` / `var` / `const` / 局部 `fn`、类字段与方法**不加** `create`；`create` 写在非顶层报 `E2011`。
+
+`create` 是上下文关键字：只有出现在语句开头、且后面紧跟定义关键字时才按前缀解析；`obj.create(...)`、名为 `create` 的变量/成员都不受影响。
 
 `let` 绑定不可重新赋值，需要可变用 `var`；`let` / `const` 被重新赋值都报 `E3030`。`return` 出现在函数外报 `E3015`。声明了非 `Void` 返回类型的函数必须在所有路径上 `return` 或 `throw`，否则报 `E3026`。
 
 ## 闭包
 
 ```ikd
-let f = |x| x * 2
-let g = fn (a) { return a + 1 }
+create let f = |x| x * 2
+create let g = fn (a) { return a + 1 }
 ```
 
 闭包按引用捕获外层变量。
@@ -125,7 +129,7 @@ struct Point {
     y: Int;
 }
 
-let p = Point(1, 2)
+create let p = Point(1, 2)
 println(toStr(p.x))          // 1
 println(toStr(p == Point(1, 2)))   // true
 p.x = 3                      // 运行时 TypeError：字段只读
@@ -153,7 +157,7 @@ p.x = 3                      // 运行时 TypeError：字段只读
 ```ikd
 enum Op { Add(Int), Div(Int) }
 
-fn ev(op, a, b) {
+create fn ev(op, a, b) {
     return match op {
         Op.Add(_) => a + b,
         Op.Div(_) => {
@@ -216,15 +220,15 @@ outer: for a in xs {
 写在**表达式位置**（赋值、返回、实参、match 分支等）时，`if` 是表达式，且必须有 `else`：
 
 ```ikd
-let s = if (n > 0) "正" else "非正"
+create let s = if (n > 0) "正" else "非正"
 
-fn classify(n) {
+create fn classify(n) {
     return if (n > 0) "正" else if (n == 0) "零" else "负"
 }
 
 println(toStr(if (ok) 1 else 0))
 
-let v = if (c) { let t = 41; t + 1 } else { 0 }   // 分支可用值块
+create let v = if (c) { let t = 41; t + 1 } else { 0 }   // 分支可用值块
 ```
 
 作为**语句开头**的 `if` 走语句形式，分支必须是块：`if (c) { ... } else { ... }`。
@@ -257,7 +261,7 @@ class Box<T> {
     fn get(): T { return this.value }
 }
 
-fn id<T>(x: T): T { return x }
+create fn id<T>(x: T): T { return x }
 ```
 
 `List` 接受 0 或 1 个实参，`Map` 接受 0 或 2 个（键、值），内置 `Box` 不接受实参；用户泛型类 / 接口的实参个数必须与声明一致，否则报 `E3022`。
@@ -271,8 +275,8 @@ fn id<T>(x: T): T { return x }
 ## 集合字面量
 
 ```ikd
-let xs = [1, 2, 3]
-let m = {"a": 1, "b": 2}
+create let xs = [1, 2, 3]
+create let m = {"a": 1, "b": 2}
 xs[0]
 m["a"]
 ```
@@ -297,7 +301,7 @@ m["a"]
 `Box(len, wid, hei)` 创建一个容量为 `len × wid × hei` **字节**的容器。元素本身不额外占容量，每次写入按 `sizeof` 的近似大小累计；放不下时抛 `OverflowError`，可用 `try / catch` 捕获。
 
 ```ikd
-let b: Box = Box(4, 2, 2);   // 容量 16 字节
+create let b: Box = Box(4, 2, 2);   // 容量 16 字节
 b.push(1);                   // Int 占 8 字节
 b.push(2);                   // 再 8 字节，正好满
 println(toStr(b.used()));    // 16
@@ -325,11 +329,11 @@ try { b.push(3); } catch e { println(toStr(e)); }   // OverflowError: Box 空间
 对 Box 内**全部数据**做确定性序列化后哈希，返回小写十六进制字符串。默认 `SHA256`，可传算法名选择：`"MD5"` / `"SHA1"` / `"SHA256"` / `"SHA512"`（大小写、`-` / `_` 分隔均可，如 `"sha-256"`）。不支持的算法抛 `ValueError`。
 
 ```ikd
-let b = Box(9, 9, 9);
+create let b = Box(9, 9, 9);
 b.put("机密数据");
-let h1 = b.Hash_ENCRYPTION();          // SHA-256，64 个十六进制字符
-let h2 = b.Hash_ENCRYPTION("MD5");     // 32 个字符
-let h3 = b.Hash_ENCRYPTION("SHA512");  // 128 个字符
+create let h1 = b.Hash_ENCRYPTION();          // SHA-256，64 个十六进制字符
+create let h2 = b.Hash_ENCRYPTION("MD5");     // 32 个字符
+create let h3 = b.Hash_ENCRYPTION("SHA512");  // 128 个字符
 println(toStr(h1 == b.Hash_ENCRYPTION()));   // true：内容不变哈希不变
 b.put("再放一个");
 println(toStr(h1 != b.Hash_ENCRYPTION()));   // true：内容变了哈希就变
@@ -351,20 +355,20 @@ println(toStr(h1 != b.Hash_ENCRYPTION()));   // true：内容变了哈希就变
 底层由运行时维护，因此容器重新分配或对象被回收后，旧指针不再有效（编译期不做逃逸分析）。
 
 ```ikd
-let xs = [10, 20, 30]
-let p = ptr.of("Int", xs, 1)      // 指向 xs[1]
+create let xs = [10, 20, 30]
+create let p = ptr.of("Int", xs, 1)      // 指向 xs[1]
 println(toStr(ptr.get(p)))        // 20
 ptr.set(p, 99)                    // 写回
 println(toStr(xs.get(1)))         // 99
 
-let q = ptr.add(p, 1)             // 偏移 1 个元素
+create let q = ptr.add(p, 1)             // 偏移 1 个元素
 println(toStr(ptr.get(q)))        // 30
 println(toStr(ptr.diff(q, p)))    // 1
 println(toStr(ptr.get(ptr.sub(q, 1))))   // 99
 
 class Vec2 { var x: Float; var y: Float }
-let v = Vec2()
-let px = ptr.field(v, "x")
+create let v = Vec2()
+create let px = ptr.field(v, "x")
 ptr.set(px, 1.5)
 println(toStr(v.x))               // 1.5
 ```
@@ -477,7 +481,7 @@ import "std.io";
 
 ```ikd
 // 把 u32 按小端写进文件
-fn u32le(n) {
+create fn u32le(n) {
     let b = [];
     b.push(n % 256);
     b.push((n / 256) % 256);
@@ -574,10 +578,10 @@ http.postJson(url, data, headers?, timeoutSeconds?) // data 自动序列化，�
 两者在响应里多一个 `json` 字段：请求成功且响应体是合法 JSON 时是解析后的值，否则是 `null`。
 
 ```ikd
-let r = http.getJson("https://api.example.com/items/1");
+create let r = http.getJson("https://api.example.com/items/1");
 if (r.get("ok")) { println(toStr(r.get("json").get("id"))); }
 
-let p = http.postJson("https://api.example.com/items", {"name": "ikd", "n": 3});
+create let p = http.postJson("https://api.example.com/items", {"name": "ikd", "n": 3});
 ```
 
 底层编解码也可以单独用（**不联网**）：
@@ -598,9 +602,9 @@ http.decodeForm(text)        → Map   // 上者的逆运算
 ```
 
 ```ikd
-let url = http.query("https://api.example.com/search", {"q": "中文 test", "n": 3});
+create let url = http.query("https://api.example.com/search", {"q": "中文 test", "n": 3});
 // https://api.example.com/search?q=%E4%B8%AD%E6%96%87%20test&n=3
-let r = http.get(url);
+create let r = http.get(url);
 ```
 
 #### 响应
@@ -643,7 +647,7 @@ http.header(resp, "Content-Type") → Str    // 没有返回 ""
 ```ikd
 import "std.http";
 
-let r = http.request("GET", "https://www.example.com/", null, null, 10);
+create let r = http.request("GET", "https://www.example.com/", null, null, 10);
 if (!r.get("ok")) {
     println(r.get("errorType") + ": " + r.get("error"));
 } else {
@@ -707,11 +711,11 @@ import "std.colourfulX" as cx;
 cx.messageBox("colourfulX", "你好，图形世界！", "info");
 
 // 窗口主循环 + 绘制 + 事件
-let w = cx.create("演示", 640, 420);
+create let w = cx.create("演示", 640, 420);
 cx.onKey(w, |vk| { if (vk == 27) { cx.requestClose(w); } return 0; });
 cx.onClose(w, |ev| true);
 cx.autoClose(w, 1000);               // 1 秒后自动关闭（可省）
-var frame = 0;
+create var frame = 0;
 while (cx.pump()) {
     let p = cx.beginPaint(w);
     cx.setColor(p, cx.BLUE);

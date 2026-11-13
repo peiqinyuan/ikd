@@ -30,7 +30,7 @@ public static class BuildPackTests
     [Test]
     public static void ImageRoundTrip()
     {
-        var src = "fn main(args) { println(\"hi\"); return 0; }";
+        var src = "create fn main(args) { println(\"hi\"); return 0; }";
         string dir = Path.Combine(Path.GetTempPath(), "ikd-pack-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try
@@ -53,7 +53,7 @@ public static class BuildPackTests
     [Test]
     public static void ExeTrailerRoundTrip()
     {
-        var src = "fn main(args) { println(\"pack\"); return 0; }";
+        var src = "create fn main(args) { println(\"pack\"); return 0; }";
         string dir = Path.Combine(Path.GetTempPath(), "ikd-pack-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try
@@ -87,7 +87,7 @@ public static class BuildPackTests
         try
         {
             string src = Path.Combine(dir, "m.ikd");
-            File.WriteAllText(src, "fn main(args) { println(\"img\"); return 0; }");
+            File.WriteAllText(src, "create fn main(args) { println(\"img\"); return 0; }");
             string img = Path.Combine(dir, "m.ikdb");
 
             var oldOut = Console.Out;

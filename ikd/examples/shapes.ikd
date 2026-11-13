@@ -35,7 +35,7 @@ enum Tree {
     Node(Tree, Tree),
 }
 
-fn sum(t) {
+create fn sum(t) {
     return match t {
         Tree.Leaf(v) => v,
         Tree.Node(l, r) => sum(l) + sum(r),
@@ -43,7 +43,7 @@ fn sum(t) {
     };
 }
 
-fn classify(n) {
+create fn classify(n) {
     return match n {
         0 => "zero",
         1 when n > 0 => "one",
@@ -52,11 +52,11 @@ fn classify(n) {
     };
 }
 
-fn makeAdder(n) {
+create fn makeAdder(n) {
     return |x| x + n;
 }
 
-fn main(args) {
+create fn main(args) {
     let shapes = [Rect(3.0, 4.0), Square(5.0)];
     for s in shapes {
         println(s.name() + " area=" + toStr(s.area()));

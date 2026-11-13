@@ -10,128 +10,128 @@ import "std.math";
 //  操作码（与 C# Ikd.Runtime.Chunk.Op 对齐）
 // ================================================================
 
-let OP_NOP = 0;
-let OP_CONST = 1;
-let OP_NULL = 2;
-let OP_TRUE = 3;
-let OP_FALSE = 4;
-let OP_POP = 5;
-let OP_POPN = 6;
-let OP_DUP = 7;
+create let OP_NOP = 0;
+create let OP_CONST = 1;
+create let OP_NULL = 2;
+create let OP_TRUE = 3;
+create let OP_FALSE = 4;
+create let OP_POP = 5;
+create let OP_POPN = 6;
+create let OP_DUP = 7;
 
-let OP_LOAD_LOCAL = 8;
-let OP_DEF_LOCAL = 9;
-let OP_STORE_LOCAL = 10;
-let OP_LOAD_LOCAL_CELL = 11;
-let OP_DEF_LOCAL_CELL = 12;
-let OP_STORE_LOCAL_CELL = 13;
-let OP_LOAD_UPVALUE = 14;
-let OP_STORE_UPVALUE = 15;
+create let OP_LOAD_LOCAL = 8;
+create let OP_DEF_LOCAL = 9;
+create let OP_STORE_LOCAL = 10;
+create let OP_LOAD_LOCAL_CELL = 11;
+create let OP_DEF_LOCAL_CELL = 12;
+create let OP_STORE_LOCAL_CELL = 13;
+create let OP_LOAD_UPVALUE = 14;
+create let OP_STORE_UPVALUE = 15;
 
-let OP_LOAD_GLOBAL = 16;
-let OP_DEF_GLOBAL = 17;
-let OP_STORE_GLOBAL = 18;
-let OP_LOAD_GLOBAL_CELL = 19;
-let OP_DEF_GLOBAL_CELL = 20;
-let OP_STORE_GLOBAL_CELL = 21;
+create let OP_LOAD_GLOBAL = 16;
+create let OP_DEF_GLOBAL = 17;
+create let OP_STORE_GLOBAL = 18;
+create let OP_LOAD_GLOBAL_CELL = 19;
+create let OP_DEF_GLOBAL_CELL = 20;
+create let OP_STORE_GLOBAL_CELL = 21;
 
-let OP_GET_PROP = 22;
-let OP_SET_PROP = 23;
-let OP_CALL_PROP = 24;
-let OP_GET_SUPER = 25;
-let OP_CALL_SUPER = 26;
-let OP_CALL = 27;
-let OP_RETURN = 28;
+create let OP_GET_PROP = 22;
+create let OP_SET_PROP = 23;
+create let OP_CALL_PROP = 24;
+create let OP_GET_SUPER = 25;
+create let OP_CALL_SUPER = 26;
+create let OP_CALL = 27;
+create let OP_RETURN = 28;
 
-let OP_NEW_INSTANCE = 29;
-let OP_LOAD_CLASS = 30;
-let OP_LOAD_ENUM_TYPE = 31;
-let OP_GET_ENUM_CONST = 32;
-let OP_NEW_ENUM_CASE = 33;
-let OP_IS_ENUM_CASE = 34;
-let OP_GET_ENUM_PAYLOAD = 35;
-let OP_IS_TYPE = 36;
-let OP_CAST = 37;
+create let OP_NEW_INSTANCE = 29;
+create let OP_LOAD_CLASS = 30;
+create let OP_LOAD_ENUM_TYPE = 31;
+create let OP_GET_ENUM_CONST = 32;
+create let OP_NEW_ENUM_CASE = 33;
+create let OP_IS_ENUM_CASE = 34;
+create let OP_GET_ENUM_PAYLOAD = 35;
+create let OP_IS_TYPE = 36;
+create let OP_CAST = 37;
 
-let OP_JUMP = 38;
-let OP_JUMP_IF_FALSE = 39;
-let OP_JUMP_IF_TRUE = 40;
+create let OP_JUMP = 38;
+create let OP_JUMP_IF_FALSE = 39;
+create let OP_JUMP_IF_TRUE = 40;
 
-let OP_ADD = 41;
-let OP_SUB = 42;
-let OP_MUL = 43;
-let OP_DIV = 44;
-let OP_MOD = 45;
-let OP_NEG = 46;
-let OP_NOT = 47;
-let OP_EQ = 48;
-let OP_NE = 49;
-let OP_LT = 50;
-let OP_LE = 51;
-let OP_GT = 52;
-let OP_GE = 53;
+create let OP_ADD = 41;
+create let OP_SUB = 42;
+create let OP_MUL = 43;
+create let OP_DIV = 44;
+create let OP_MOD = 45;
+create let OP_NEG = 46;
+create let OP_NOT = 47;
+create let OP_EQ = 48;
+create let OP_NE = 49;
+create let OP_LT = 50;
+create let OP_LE = 51;
+create let OP_GT = 52;
+create let OP_GE = 53;
 
-let OP_CONCAT = 54;
-let OP_INDEX_GET = 55;
-let OP_INDEX_SET = 56;
-let OP_NEW_LIST = 57;
-let OP_NEW_MAP = 58;
+create let OP_CONCAT = 54;
+create let OP_INDEX_GET = 55;
+create let OP_INDEX_SET = 56;
+create let OP_NEW_LIST = 57;
+create let OP_NEW_MAP = 58;
 
-let OP_ITER_NEW = 59;
-let OP_ITER_NEXT = 60;
+create let OP_ITER_NEW = 59;
+create let OP_ITER_NEXT = 60;
 
-let OP_IMPORT = 61;
-let OP_LOAD_NATIVE = 62;
+create let OP_IMPORT = 61;
+create let OP_LOAD_NATIVE = 62;
 
-let OP_TRY_PUSH = 63;
-let OP_TRY_POP = 64;
-let OP_THROW = 65;
-let OP_MATCH_FAIL = 66;
+create let OP_TRY_PUSH = 63;
+create let OP_TRY_POP = 64;
+create let OP_THROW = 65;
+create let OP_MATCH_FAIL = 66;
 
-let OP_LOAD_THIS = 67;
+create let OP_LOAD_THIS = 67;
 
-let OP_CLOSURE = 68;
+create let OP_CLOSURE = 68;
 
-let OP_BAND = 69;
-let OP_BOR = 70;
-let OP_BXOR = 71;
-let OP_SHL = 72;
-let OP_SHR = 73;
-let OP_BNOT = 74;
+create let OP_BAND = 69;
+create let OP_BOR = 70;
+create let OP_BXOR = 71;
+create let OP_SHL = 72;
+create let OP_SHR = 73;
+create let OP_BNOT = 74;
 
-let OP_INIT_FIELD = 75;
+create let OP_INIT_FIELD = 75;
 
 // TypeDesc kinds
-let TD_INT = 0;
-let TD_FLOAT = 1;
-let TD_STR = 2;
-let TD_BOOL = 3;
-let TD_NULL = 4;
-let TD_VOID = 5;
-let TD_ANY = 6;
-let TD_ERROR = 7;
-let TD_CLASS = 8;
-let TD_INTERFACE = 9;
-let TD_ENUM = 10;
-let TD_LIST = 11;
-let TD_MAP = 12;
-let TD_FN = 13;
-let TD_TYPE_PARAM = 14;
-let TD_BOX = 15;
-let TD_PTR = 16;
+create let TD_INT = 0;
+create let TD_FLOAT = 1;
+create let TD_STR = 2;
+create let TD_BOOL = 3;
+create let TD_NULL = 4;
+create let TD_VOID = 5;
+create let TD_ANY = 6;
+create let TD_ERROR = 7;
+create let TD_CLASS = 8;
+create let TD_INTERFACE = 9;
+create let TD_ENUM = 10;
+create let TD_LIST = 11;
+create let TD_MAP = 12;
+create let TD_FN = 13;
+create let TD_TYPE_PARAM = 14;
+create let TD_BOX = 15;
+create let TD_PTR = 16;
 
 // Value kinds (for constant pool serialization)
-let VK_NULL = 0;
-let VK_BOOL = 1;
-let VK_INT = 2;
-let VK_FLOAT = 3;
-let VK_REF = 4;
+create let VK_NULL = 0;
+create let VK_BOOL = 1;
+create let VK_INT = 2;
+create let VK_FLOAT = 3;
+create let VK_REF = 4;
 
 // ================================================================
 //  预置函数表（与 C# Emitter.Prelude 对齐）
 // ================================================================
 
-let PRELUDE = {
+create let PRELUDE = {
     "print": "print", "println": "println", "readLine": "readLine",
     "toStr": "toStr", "toInt": "toInt", "toFloat": "toFloat",
     "len": "len", "typeOf": "typeOf", "sizeof": "sizeof",
@@ -230,7 +230,7 @@ class Buf {
 }
 
 // Float → IEEE-754 位模式，直接写入字节列表（8 字节小端）
-fn floatBitsToBytes(v, out) {
+create fn floatBitsToBytes(v, out) {
     if (v == 0.0) {
         // 区分 +0 和 -0
         if (1.0 / v < 0) {
@@ -322,7 +322,7 @@ fn floatBitsToBytes(v, out) {
 //  UTF-8 编码
 // ================================================================
 
-fn encodeUtf8(s) {
+create fn encodeUtf8(s) {
     var bytes = [];
     var i = 0;
     while (i < len(s)) {
@@ -3089,7 +3089,7 @@ class Emitter {
 //  辅助函数
 // ================================================================
 
-fn parseIntLit(raw) {
+create fn parseIntLit(raw) {
     // 去掉下划线
     var s = "";
     var i = 0;
@@ -3126,7 +3126,7 @@ fn parseIntLit(raw) {
     return toInt(s);
 }
 
-fn parseFloatLit(raw) {
+create fn parseFloatLit(raw) {
     var s = "";
     var i = 0;
     while (i < len(raw)) {
@@ -3136,13 +3136,13 @@ fn parseFloatLit(raw) {
     return toFloat(s);
 }
 
-fn parseStringLit(raw) {
+create fn parseStringLit(raw) {
     if (len(raw) < 2) { return ""; }
     return unescapeSegment(raw, 1, len(raw) - 1);
 }
 
 // 字面量段里是否有未转义的 ${ —— 即是否为插值字符串
-fn hasInterpolation(raw) {
+create fn hasInterpolation(raw) {
     var i = 1;
     let end = len(raw) - 1;
     while (i < end) {
@@ -3155,7 +3155,7 @@ fn hasInterpolation(raw) {
 }
 
 // 处理单个转义序列，返回 {text, next}
-fn unescapeAt(s, i, end) {
+create fn unescapeAt(s, i, end) {
     let m = Map();
     if (i + 1 >= end) { m["text"] = ""; m["next"] = end; return m; }
     let nc = s.charAt(i + 1);
@@ -3195,7 +3195,7 @@ fn unescapeAt(s, i, end) {
 }
 
 // 反斜杠转义 + 字面量拼接（from..to 不含引号）
-fn unescapeSegment(s, from, to) {
+create fn unescapeSegment(s, from, to) {
     var buf = "";
     var i = from;
     while (i < to) {
@@ -3213,7 +3213,7 @@ fn unescapeSegment(s, from, to) {
 }
 
 // 从 from 开始找与 ${ 配对的 '}'；-1 表示没有
-fn findInterpClose(s, from, limit) {
+create fn findInterpClose(s, from, limit) {
     var depth = 0;
     var i = from;
     while (i < limit) {
@@ -3237,7 +3237,7 @@ fn findInterpClose(s, from, limit) {
 }
 
 // 跳过嵌套字符串，返回闭引号之后的索引
-fn scanStringLit(s, from, limit) {
+create fn scanStringLit(s, from, limit) {
     var i = from;
     while (i < limit) {
         let c = s.charAt(i);
@@ -3254,7 +3254,7 @@ fn scanStringLit(s, from, limit) {
     return -1;
 }
 
-fn offToLine(src, off) {
+create fn offToLine(src, off) {
     var line = 1;
     var i = 0;
     while (i < off && i < len(src)) {
@@ -3275,7 +3275,7 @@ fn offToLine(src, off) {
 
 // 序列化一个模块镜像（ProgramImage.Modules 中的一项）。
 // 调用方负责在此之前把 em.imports 里的源码路径规范化为模块名。
-fn writeModule(buf, em) {
+create fn writeModule(buf, em) {
     writeStr(buf, em.name);
     writeStr(buf, em.path);
     writeStrs(buf, em.imports);
@@ -3336,7 +3336,7 @@ fn writeModule(buf, em) {
 }
 
 // 序列化整个程序镜像。interfaceList / nativeNames 是跨模块共享的程序级状态。
-fn serializeProgram(entryPath, entryName, interfaceList, nativeNames, modules) {
+create fn serializeProgram(entryPath, entryName, interfaceList, nativeNames, modules) {
     let buf = Buf();
 
     // Magic: IKDB
@@ -3378,11 +3378,11 @@ fn serializeProgram(entryPath, entryName, interfaceList, nativeNames, modules) {
 }
 
 // 单模块便捷入口：把单个 emitter 包成程序镜像。
-fn serializeImage(em) {
+create fn serializeImage(em) {
     return serializeProgram(em.entryPath, em.name, em.interfaceList, em.nativeNames, [em]);
 }
 
-fn writeStr(buf, s) {
+create fn writeStr(buf, s) {
     let bytes = encodeUtf8(s);
     buf.i32(len(bytes));
     var i = 0;
@@ -3392,7 +3392,7 @@ fn writeStr(buf, s) {
     }
 }
 
-fn writeStrs(buf, arr) {
+create fn writeStrs(buf, arr) {
     buf.i32(len(arr));
     var i = 0;
     while (i < len(arr)) {
@@ -3401,7 +3401,7 @@ fn writeStrs(buf, arr) {
     }
 }
 
-fn writeValue(buf, v) {
+create fn writeValue(buf, v) {
     let kind = v.get("kind");
     if (kind == "null") { buf.u8(VK_NULL); }
     else if (kind == "bool") {
@@ -3422,7 +3422,7 @@ fn writeValue(buf, v) {
     }
 }
 
-fn writeFunction(buf, f) {
+create fn writeFunction(buf, f) {
     writeStr(buf, f.name);
     buf.i32(f.arity);
     // Code as bytes
@@ -3458,7 +3458,7 @@ fn writeFunction(buf, f) {
     writeStrs(buf, f.paramNames);
 }
 
-fn writeInts(buf, arr) {
+create fn writeInts(buf, arr) {
     buf.i32(len(arr));
     var i = 0;
     while (i < len(arr)) {
@@ -3467,7 +3467,7 @@ fn writeInts(buf, arr) {
     }
 }
 
-fn writeClass(buf, c) {
+create fn writeClass(buf, c) {
     writeStr(buf, c.name);
     buf.i32(c.baseIndex);
     writeInts(buf, c.interfaceIds);
@@ -3497,14 +3497,14 @@ fn writeClass(buf, c) {
     writeStrs(buf, c.typeParams);
 }
 
-fn writeEnum(buf, e) {
+create fn writeEnum(buf, e) {
     writeStr(buf, e.name);
     writeStrs(buf, e.caseNames);
     writeInts(buf, e.caseArities);
     writeStrs(buf, e.typeParams);
 }
 
-fn writeTypeDesc(buf, td) {
+create fn writeTypeDesc(buf, td) {
     buf.u8(td.kind);
     buf.i32(td.classIndex);
     buf.i32(td.interfaceId);
@@ -3521,7 +3521,7 @@ fn writeTypeDesc(buf, td) {
 //  deflate stored block 压缩（不压缩，只打包）
 // ================================================================
 
-fn deflateStored(data) {
+create fn deflateStored(data) {
     let buf = Buf();
     let n = len(data);
     // deflate stored 块：LEN/NLEN 各 16 位，单块最多 65535 字节；
@@ -3557,7 +3557,7 @@ fn deflateStored(data) {
 //  入口
 // ================================================================
 
-pub fn compile(src, path) {
+create pub fn compile(src, path) {
     let r = parser.parse(src);
     if (len(r.get("diags")) > 0) {
         return {"ok": false, "diags": r.get("diags"), "bytes": null};
@@ -3572,7 +3572,7 @@ pub fn compile(src, path) {
     return {"ok": true, "diags": [], "bytes": bytes};
 }
 
-pub fn compileToFile(src, path, outPath) {
+create pub fn compileToFile(src, path, outPath) {
     let result = compileProgram(path);
     if (!result.get("ok")) { return result; }
     // 写出 IKDB 文件
@@ -3582,12 +3582,12 @@ pub fn compileToFile(src, path, outPath) {
 
 // ---- 多模块程序 ----
 
-fn startsWithStd(p) {
+create fn startsWithStd(p) {
     return len(p) >= 4 && p.charAt(0) == "s" && p.charAt(1) == "t" &&
            p.charAt(2) == "d" && p.charAt(3) == ".";
 }
 
-fn isRootedPath(p) {
+create fn isRootedPath(p) {
     if (len(p) == 0) { return false; }
     let c0 = p.charAt(0);
     if (c0 == "\\" || c0 == "/") { return true; }
@@ -3596,7 +3596,7 @@ fn isRootedPath(p) {
 }
 
 // 与 C# Compilation.ResolveImport 对齐：std.x 原样；相对路径按导入方目录解析；无扩展名补 .ikd
-fn resolveImport(fromModule, importPath) {
+create fn resolveImport(fromModule, importPath) {
     if (startsWithStd(importPath)) { return importPath; }
     var combined = importPath;
     if (!isRootedPath(importPath)) {
@@ -3655,7 +3655,7 @@ class ModLoader {
     }
 }
 
-pub fn compileProgram(path) {
+create pub fn compileProgram(path) {
     let loader = ModLoader();
     let full = io.absolute(path);
     loader.visit(full);
@@ -3689,7 +3689,7 @@ pub fn compileProgram(path) {
     return {"ok": true, "diags": [], "bytes": bytes};
 }
 
-pub fn compileToExe(src, path, exePath, hostExePath) {
+create pub fn compileToExe(src, path, exePath, hostExePath) {
     let result = compileProgram(path);
     if (!result.get("ok")) { return result; }
     let raw = result.get("bytes");

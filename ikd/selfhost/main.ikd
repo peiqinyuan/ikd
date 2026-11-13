@@ -10,7 +10,7 @@ import "./parser.ikd" as parser;
 import "./emitter.ikd" as emitter;
 import "std.io";
 
-fn main(args) {
+create fn main(args) {
     if (len(args) == 0) {
         println("用法: main [tokens|parse|compile] <file.ikd>");
         return 2;

@@ -137,7 +137,7 @@ public static class SelfHostLexerTests
 
     [Test]
     public static void BadCharacters()
-        => AssertSame("badchars", "let x = # @ 1 ` a");
+        => AssertSame("badchars", "create let x = # @ 1 ` a");
 
     [Test]
     public static void EmptySource()
@@ -145,5 +145,5 @@ public static class SelfHostLexerTests
 
     [Test]
     public static void MultiLineAndCrLf()
-        => AssertSame("crlf", "a\r\nbb\r\nccc\nlet x = 1");
+        => AssertSame("crlf", "a\r\nbb\r\nccc\ncreate let x = 1");
 }

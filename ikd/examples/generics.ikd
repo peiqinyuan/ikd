@@ -8,12 +8,12 @@ class Box<T> {
     fn set(v: T) { this.value = v; }
 }
 
-fn firstOr<T>(list, fallback) {
+create fn firstOr<T>(list, fallback) {
     if (len(list) > 0) { return list[0]; }
     return fallback;
 }
 
-fn main(args) {
+create fn main(args) {
     let bi = Box(42);
     let bs = Box("text");
     println("box: " + toStr(bi.get()) + ", " + bs.get());

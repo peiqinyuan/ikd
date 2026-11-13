@@ -43,7 +43,7 @@ public static class ParserTests
     [Test]
     public static void VarDeclStatements()
     {
-        var (unit, bag) = Parse("let a = 1\nvar b: Int = 2\nconst c = 3");
+        var (unit, bag) = Parse("create let a = 1\ncreate var b: Int = 2\ncreate const c = 3");
         Assert.False(bag.HasErrors, string.Join("; ", bag.Select(d => d.ToString())));
         Assert.Equal(3, unit.Statements.Count);
         var d = Assert2.IsType<VarDeclStmt>(unit.Statements[0]);
@@ -59,7 +59,7 @@ public static class ParserTests
     [Test]
     public static void PrecedenceMultiplicationFirst()
     {
-        var stmt = Assert2.IsType<VarDeclStmt>(Parse("let x = 1 + 2 * 3").unit.Statements[0]);
+        var stmt = Assert2.IsType<VarDeclStmt>(Parse("create let x = 1 + 2 * 3").unit.Statements[0]);
         var bin = Assert2.IsType<BinaryExpr>(stmt.Value!);
         Assert.Equal(TokenKind.Plus, bin.Op);
         var right = Assert2.IsType<BinaryExpr>(bin.Right);
@@ -281,7 +281,7 @@ public static class ParserTests
     [Test]
     public static void GenericFunctionAndClass()
     {
-        var (unit, bag) = Parse("fn id<T>(x: T): T { return x }\nclass Box<T> { var value: T }");
+        var (unit, bag) = Parse("create fn id<T>(x: T): T { return x }\nclass Box<T> { var value: T }");
         Assert.False(bag.HasErrors, string.Join("; ", bag.Select(d => d.ToString())));
         var fn = Assert2.IsType<FnDecl>(unit.Statements[0]);
         Assert.Equal("id", fn.Name);
@@ -292,7 +292,7 @@ public static class ParserTests
     [Test]
     public static void GenericTypeAnnotation()
     {
-        var (unit, bag) = Parse("let xs: List<Int> = [1, 2]");
+        var (unit, bag) = Parse("create let xs: List<Int> = [1, 2]");
         Assert.False(bag.HasErrors, string.Join("; ", bag.Select(d => d.ToString())));
         var d = Assert2.IsType<VarDeclStmt>(unit.Statements[0]);
         var nt = Assert2.IsType<NamedTypeSyntax>(d.Type!);
@@ -304,7 +304,7 @@ public static class ParserTests
     [Test]
     public static void NestedGenericTypes()
     {
-        var (unit, bag) = Parse("let m: Map<Str, List<Int>> = {}");
+        var (unit, bag) = Parse("create let m: Map<Str, List<Int>> = {}");
         Assert.False(bag.HasErrors, string.Join("; ", bag.Select(d => d.ToString())));
         var d = Assert2.IsType<VarDeclStmt>(unit.Statements[0]);
         var nt = Assert2.IsType<NamedTypeSyntax>(d.Type!);
@@ -423,7 +423,7 @@ public static class ParserTests
     [Test]
     public static void ReturnWithoutValueOnNewLine()
     {
-        var (unit, bag) = Parse("fn f(): Int { return\n}");
+        var (unit, bag) = Parse("create fn f(): Int { return\n}");
         Assert.False(bag.HasErrors, string.Join("; ", bag.Select(d => d.ToString())));
         var fn = Assert2.IsType<FnDecl>(unit.Statements[0]);
         var ret = Assert2.IsType<ReturnStmt>(fn.Body.Statements[0]);
@@ -433,7 +433,7 @@ public static class ParserTests
     [Test]
     public static void ReturnWithValueOnSameLine()
     {
-        var (unit, _) = Parse("fn f(): Int { return 42 }");
+        var (unit, _) = Parse("create fn f(): Int { return 42 }");
         var fn = Assert2.IsType<FnDecl>(unit.Statements[0]);
         var ret = Assert2.IsType<ReturnStmt>(fn.Body.Statements[0]);
         Assert.NotNull(ret.Value);
@@ -452,7 +452,7 @@ public static class ParserTests
     [Test]
     public static void MissingBraceReports()
     {
-        var (_, bag) = Parse("fn f() { let x = 1");
+        var (_, bag) = Parse("create fn f() { let x = 1");
         Assert.True(bag.HasErrors);
         Assert.Contains("}", bag.First().Message);
     }
@@ -468,7 +468,7 @@ public static class ParserTests
     [Test]
     public static void RecoversAfterError()
     {
-        var (unit, bag) = Parse("fn ( { }\nlet a = 1");
+        var (unit, bag) = Parse("fn ( { }\ncreate let a = 1");
         Assert.True(bag.HasErrors);
         // 错误后仍能解析出后续语句
         Assert.True(unit.Statements.Count >= 1, "错误恢复失败");
@@ -479,7 +479,7 @@ public static class ParserTests
     [Test]
     public static void DiagnosticsHaveLineAndColumn()
     {
-        var src = SourceText.From("let a = 1\nlet b = @", "t.ikd");
+        var src = SourceText.From("create let a = 1\ncreate let b = @", "t.ikd");
         var bag = new DiagnosticBag();
         Parser.Parse(src, bag);
         Assert.True(bag.HasErrors);
@@ -491,7 +491,7 @@ public static class ParserTests
     [Test]
     public static void SemicolonsAreOptional()
     {
-        var (unit, bag) = Parse("let a = 1; let b = 2;");
+        var (unit, bag) = Parse("create let a = 1; create let b = 2;");
         Assert.False(bag.HasErrors, string.Join("; ", bag.Select(d => d.ToString())));
         Assert.Equal(2, unit.Statements.Count);
     }
@@ -499,7 +499,7 @@ public static class ParserTests
     [Test]
     public static void StatementOnOneLineWithoutSemicolon()
     {
-        var (unit, bag) = Parse("let a = 1 let b = 2");
+        var (unit, bag) = Parse("create let a = 1 create let b = 2");
         Assert.False(bag.HasErrors, string.Join("; ", bag.Select(d => d.ToString())));
         Assert.Equal(2, unit.Statements.Count);
     }
@@ -509,7 +509,7 @@ public static class ParserTests
     [Test]
     public static void IfExpressionParses()
     {
-        var ie = Assert2.IsType<IfExpr>(ValueOf("let x = if (a) 1 else 2"));
+        var ie = Assert2.IsType<IfExpr>(ValueOf("create let x = if (a) 1 else 2"));
         Assert2.IsType<NameExpr>(ie.Cond);
         Assert.Equal(1L, Assert2.IsType<LiteralExpr>(ie.Then).Value);
         Assert.Equal(2L, Assert2.IsType<LiteralExpr>(ie.Else).Value);
@@ -518,7 +518,7 @@ public static class ParserTests
     [Test]
     public static void IfExpressionElseIfIsNestedIf()
     {
-        var outer = Assert2.IsType<IfExpr>(ValueOf("let x = if (a) 1 else if (b) 2 else 3"));
+        var outer = Assert2.IsType<IfExpr>(ValueOf("create let x = if (a) 1 else if (b) 2 else 3"));
         var inner = Assert2.IsType<IfExpr>(outer.Else);
         Assert.Equal(3L, Assert2.IsType<LiteralExpr>(inner.Else).Value);
     }
@@ -526,7 +526,7 @@ public static class ParserTests
     [Test]
     public static void IfExpressionRequiresElse()
     {
-        var (unit, bag) = Parse("let x = if (a) 1");
+        var (unit, bag) = Parse("create let x = if (a) 1");
         Assert.True(bag.HasErrors, "if 表达式缺 else 应报错");
         Assert.Contains("E2005", string.Join("\n", bag.Select(d => d.ToString())));
     }
@@ -563,7 +563,7 @@ public static class ParserTests
     [Test]
     public static void ValueBlockAsIfBranch()
     {
-        var ie = Assert2.IsType<IfExpr>(ValueOf("let x = if (a) { let t = 1; t } else { 0 }"));
+        var ie = Assert2.IsType<IfExpr>(ValueOf("create let x = if (a) { let t = 1; t } else { 0 }"));
         Assert2.IsType<BlockValueExpr>(ie.Then);
         Assert2.IsType<BlockValueExpr>(ie.Else);
     }

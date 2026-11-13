@@ -66,35 +66,35 @@ public static class E2eTests
     [Test]
     public static void Hello()
         => AssertOut("Hello, ikd!\n",
-            "fn main(args) { println(\"Hello, ikd!\"); return 0; }");
+            "create fn main(args) { println(\"Hello, ikd!\"); return 0; }");
 
     [Test]
     public static void ProgramArgs()
         => AssertOut("2\n",
-            "fn main(args) { println(toStr(len(args))); return 0; }", "a", "b");
+            "create fn main(args) { println(toStr(len(args))); return 0; }", "a", "b");
 
     [Test]
     public static void LocalCall()
         => AssertOut("6\n",
             """
-            fn add(a, b) { return a + b; }
-            fn main(args) { println(toStr(add(2, 4))); return 0; }
+            create fn add(a, b) { return a + b; }
+            create fn main(args) { println(toStr(add(2, 4))); return 0; }
             """);
 
     [Test]
     public static void ClosureCaptures()
         => AssertOut("42\n",
             """
-            fn make(n) { return |x| x + n; }
-            fn main(args) { let f = make(37); println(toStr(f(5))); return 0; }
+            create fn make(n) { return |x| x + n; }
+            create fn main(args) { let f = make(37); println(toStr(f(5))); return 0; }
             """);
 
     [Test]
     public static void Recursion()
         => AssertOut("120\n",
             """
-            fn fact(n) { if (n <= 1) { return 1; } return n * fact(n - 1); }
-            fn main(args) { println(toStr(fact(5))); return 0; }
+            create fn fact(n) { if (n <= 1) { return 1; } return n * fact(n - 1); }
+            create fn main(args) { println(toStr(fact(5))); return 0; }
             """);
 
     [Test]
@@ -110,7 +110,7 @@ public static class E2eTests
                 init(name) { super.init(name); }
                 override fn speak(): Str { return "woof"; }
             }
-            fn main(args) {
+            create fn main(args) {
                 let d = Dog("rex");
                 println(d.speak());
                 println(d.name + ": " + d.speak());
@@ -126,7 +126,7 @@ public static class E2eTests
                 static var total = 0;
                 static fn bump(n) { Counter.total = Counter.total + n; return Counter.total; }
             }
-            fn main(args) { println(toStr(Counter.bump(3))); return 0; }
+            create fn main(args) { println(toStr(Counter.bump(3))); return 0; }
             """);
 
     [Test]
@@ -134,14 +134,14 @@ public static class E2eTests
         => AssertOut("6\n",
             """
             enum Tree { Leaf(Int), Node(Tree, Tree) }
-            fn sum(t) {
+            create fn sum(t) {
                 return match t {
                     Tree.Leaf(v) => v,
                     Tree.Node(l, r) => sum(l) + sum(r),
                     _ => 0,
                 };
             }
-            fn main(args) {
+            create fn main(args) {
                 let t = Tree.Node(Tree.Leaf(1), Tree.Node(Tree.Leaf(2), Tree.Leaf(3)));
                 println(toStr(sum(t)));
                 return 0;
@@ -152,7 +152,7 @@ public static class E2eTests
     public static void MatchGuardAndTypePattern()
         => AssertOut("big\nmid\n",
             """
-            fn f(n) {
+            create fn f(n) {
                 return match n {
                     0 => "zero",
                     is Int when n > 5 => "big",
@@ -160,7 +160,7 @@ public static class E2eTests
                     _ => "mid",
                 };
             }
-            fn main(args) { println(f(9)); println(f("s")); return 0; }
+            create fn main(args) { println(f(9)); println(f("s")); return 0; }
             """);
 
     [Test]
@@ -168,8 +168,8 @@ public static class E2eTests
     {
         var (stdout, code) = Run(
             """
-            fn f(n) { return match n { 0 => "zero" }; }
-            fn main(args) { println(f(1)); return 0; }
+            create fn f(n) { return match n { 0 => "zero" }; }
+            create fn main(args) { println(f(1)); return 0; }
             """);
         Assert.Equal(1, code, "非穷尽 match 应以非 0 退出，输出: " + stdout);
         Assert.Contains("match 没有匹配任何分支", stdout);
@@ -179,7 +179,7 @@ public static class E2eTests
     public static void TryCatchFinally()
         => AssertOut("caught: boom\nafter\n",
             """
-            fn main(args) {
+            create fn main(args) {
                 try { throw "boom"; } catch e { println("caught: " + toStr(e)); }
                 println("after");
                 return 0;
@@ -190,7 +190,7 @@ public static class E2eTests
     public static void FinallyRunsOnThrow()
         => AssertOut("fin\ncaught\n",
             """
-            fn main(args) {
+            create fn main(args) {
                 try {
                     try { throw 1; } finally { println("fin"); }
                 } catch e { println("caught"); }
@@ -207,11 +207,11 @@ public static class E2eTests
                 init(value) { this.value = value; }
                 fn get(): T { return this.value; }
             }
-            fn firstOr<T>(list, fallback) {
+            create fn firstOr<T>(list, fallback) {
                 if (len(list) > 0) { return list[0]; }
                 return fallback;
             }
-            fn main(args) {
+            create fn main(args) {
                 println(toStr(Box(42).get()));
                 println(Box("text").get());
                 return 0;
@@ -223,7 +223,7 @@ public static class E2eTests
         => AssertOut("null\n7\n",
             """
             class P { var v: Int = 7; }
-            fn main(args) {
+            create fn main(args) {
                 let x = null;
                 println(toStr(x?.v));
                 let p = P();
@@ -236,7 +236,7 @@ public static class E2eTests
     public static void ShortCircuitAndNullCoalesce()
         =>             AssertOut("true\n2\n",
             """
-            fn main(args) {
+            create fn main(args) {
                 println(toStr(true && true));
                 let a = null;
                 println(toStr(a ?? 2));
@@ -248,7 +248,7 @@ public static class E2eTests
     public static void ForLoopAndList()
         => AssertOut("6\n[1, 2, 3]\n",
             """
-            fn main(args) {
+            create fn main(args) {
                 var s = 0;
                 let xs = [1, 2, 3];
                 for x in xs { s = s + x; }
@@ -262,7 +262,7 @@ public static class E2eTests
     public static void MapAndIndex()
         => AssertOut("2\n",
             """
-            fn main(args) {
+            create fn main(args) {
                 var m = {"a": 1, "b": 2};
                 println(toStr(m["b"]));
                 return 0;
@@ -272,14 +272,14 @@ public static class E2eTests
     [Test]
     public static void ExitCodeFromMain()
     {
-        var (_, code) = Run("fn main(args) { return 3; }");
+        var (_, code) = Run("create fn main(args) { return 3; }");
         Assert.Equal(3, code);
     }
 
     [Test]
     public static void CompileErrorReported()
     {
-        var (stdout, _) = Run("fn main(args) { return undefinedThing; }");
+        var (stdout, _) = Run("create fn main(args) { return undefinedThing; }");
         Assert.Contains("E", stdout);
     }
 
@@ -288,11 +288,11 @@ public static class E2eTests
     {
         using var dir = new TempDir();
         File.WriteAllText(System.IO.Path.Combine(dir.Path, "lib.ikd"),
-            "pub fn twice(n) { return n * 2; }\npub class Adder { init() {} fn add(a) { return a + 1; } }\n",
+            "create pub fn twice(n) { return n * 2; }\npub class Adder { init() {} fn add(a) { return a + 1; } }\n",
             new UTF8Encoding(false));
         string main = System.IO.Path.Combine(dir.Path, "main.ikd");
         File.WriteAllText(main,
-            "import \"lib\";\nfn main(args) { println(toStr(lib.twice(21))); return 0; }\n",
+            "import \"lib\";\ncreate fn main(args) { println(toStr(lib.twice(21))); return 0; }\n",
             new UTF8Encoding(false));
 
         var result = Compilation.CompileFile(main);
@@ -319,7 +319,7 @@ public static class E2eTests
     {
         using var dir = new TempDir();
         string main = System.IO.Path.Combine(dir.Path, "main.ikd");
-        File.WriteAllText(main, "import \"nope\";\nfn main(args) { return 0; }\n",
+        File.WriteAllText(main, "import \"nope\";\ncreate fn main(args) { return 0; }\n",
             new UTF8Encoding(false));
         var result = Compilation.CompileFile(main);
         Assert.False(result.Success, "缺失导入应编译失败");
@@ -335,7 +335,7 @@ public static class E2eTests
         File.WriteAllText(System.IO.Path.Combine(dir.Path, "b.ikd"),
             "import \"a\";\npub fn g() { return 2; }\n", new UTF8Encoding(false));
         string main = System.IO.Path.Combine(dir.Path, "main.ikd");
-        File.WriteAllText(main, "import \"a\";\nfn main(args) { return 0; }\n",
+        File.WriteAllText(main, "import \"a\";\ncreate fn main(args) { return 0; }\n",
             new UTF8Encoding(false));
 
         var result = Compilation.CompileFile(main);
@@ -348,13 +348,13 @@ public static class E2eTests
     [Test]
     public static void IfExpressionElseIfChain()
         => AssertOut("pos\nzero\nneg\n",
-            "fn cls(n) { return if (n > 0) \"pos\" else if (n == 0) \"zero\" else \"neg\"; }\n" +
-            "fn main(args) { println(cls(3)); println(cls(0)); println(cls(-1)); return 0; }");
+            "create fn cls(n) { return if (n > 0) \"pos\" else if (n == 0) \"zero\" else \"neg\"; }\n" +
+            "create fn main(args) { println(cls(3)); println(cls(0)); println(cls(-1)); return 0; }");
 
     [Test]
     public static void IfExpressionWithoutElseReported()
     {
-        var (stdout, _) = Run("fn main(args) { return if (true) 1; }");
+        var (stdout, _) = Run("create fn main(args) { return if (true) 1; }");
         Assert.Contains("E2005", stdout);
         Assert.Contains("else", stdout);
     }
@@ -362,7 +362,7 @@ public static class E2eTests
     [Test]
     public static void IfExpressionValueBlock()
         => AssertOut("42\n0\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let a = if (true) { let t = 41; t + 1 } else { 0 };\n" +
             "    let b = if (false) { 1 } else { 0 };\n" +
             "    println(toStr(a)); println(toStr(b));\n" +
@@ -372,7 +372,7 @@ public static class E2eTests
     public static void MatchArmBlockBody()
         => AssertOut("2\n",
             "enum Op { Add(Int), Div(Int) }\n" +
-            "fn ev(op, a, b) {\n" +
+            "create fn ev(op, a, b) {\n" +
             "    return match op {\n" +
             "        Op.Add(_) => a + b,\n" +
             "        Op.Div(_) => {\n" +
@@ -381,14 +381,14 @@ public static class E2eTests
             "        },\n" +
             "    };\n" +
             "}\n" +
-            "fn main(args) { println(toStr(ev(Op.Div(Op), 5, 2))); return 0; }");
+            "create fn main(args) { println(toStr(ev(Op.Div(Op), 5, 2))); return 0; }");
 
     [Test]
     public static void MatchArmBlockBodyPropagatesThrow()
     {
         var (stdout, code) = Run(
             "enum Op { Div(Int) }\n" +
-            "fn ev(op, a, b) {\n" +
+            "create fn ev(op, a, b) {\n" +
             "    return match op {\n" +
             "        Op.Div(_) => {\n" +
             "            if (b == 0) { throw \"div0\"; }\n" +
@@ -396,7 +396,7 @@ public static class E2eTests
             "        },\n" +
             "    };\n" +
             "}\n" +
-            "fn main(args) { println(toStr(ev(Op.Div(Op), 1, 0))); return 0; }");
+            "create fn main(args) { println(toStr(ev(Op.Div(Op), 1, 0))); return 0; }");
         Assert.Contains("div0", stdout);
         Assert.True(code != 0, "未捕获的 throw 应非 0 退出");
     }
@@ -404,7 +404,7 @@ public static class E2eTests
     [Test]
     public static void MapAndListConstructors()
         => AssertOut("[1, 2, 3]\n[]\n7\n0\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let xs = List(1, 2, 3);\n" +
             "    let empty = List();\n" +
             "    let m = Map(\"k\", 7);\n" +
@@ -417,7 +417,7 @@ public static class E2eTests
     [Test]
     public static void MapOddArgsThrows()
     {
-        var (stdout, code) = Run("fn main(args) { let m = Map(\"k\"); return 0; }");
+        var (stdout, code) = Run("create fn main(args) { let m = Map(\"k\"); return 0; }");
         Assert.Contains("偶数", stdout);
         Assert.True(code != 0, "Map 参数个数为奇数应报运行时错误");
     }
@@ -425,8 +425,8 @@ public static class E2eTests
     [Test]
     public static void IfExpressionAsArgumentAndReturnValue()
         => AssertOut("10\n",
-            "fn pick(n) { return if (n > 5) 10 else 20; }\n" +
-            "fn main(args) { println(toStr(pick(9))); return 0; }");
+            "create fn pick(n) { return if (n > 5) 10 else 20; }\n" +
+            "create fn main(args) { println(toStr(pick(9))); return 0; }");
 
     // ---------------- 宏 ----------------
 
@@ -435,14 +435,14 @@ public static class E2eTests
         => AssertOut("3.14\nA=7\n",
             "macro PI = 3.14;\n" +
             "macro TAG = \"A\";\n" +
-            "fn main(args) { println(toStr(PI)); println(TAG + \"=7\"); return 0; }");
+            "create fn main(args) { println(toStr(PI)); println(TAG + \"=7\"); return 0; }");
 
     [Test]
     public static void FunctionMacroExpansion()
         => AssertOut("10\n10\n4\n",
             "macro MAX(a, b) { if (a > b) { a } else { b } }\n" +
             "macro TWICE(x) { x + x }\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    println(toStr(MAX(3, 10)));\n" +
             "    println(toStr(MAX(10, 3)));\n" +
             "    println(toStr(TWICE(2)));\n" +
@@ -451,10 +451,10 @@ public static class E2eTests
     [Test]
     public static void MacroArgumentEvaluatedOnce()
         => AssertOut("2\n1\n",
-            "var g = 0;\n" +
+            "create var g = 0;\n" +
             "macro TWICE(x) { x + x }\n" +
-            "fn bump() { g = g + 1; return g; }\n" +
-            "fn main(args) {\n" +
+            "create fn bump() { g = g + 1; return g; }\n" +
+            "create fn main(args) {\n" +
             "    println(toStr(TWICE(bump())));\n" +
             "    println(toStr(g));\n" +
             "    return 0;\n}");
@@ -463,28 +463,28 @@ public static class E2eTests
     public static void MacroParamShadowedByLocal()
         => AssertOut("100\n",
             "macro SHADOW(a) { let a = 99; a + 1 }\n" +
-            "fn main(args) { println(toStr(SHADOW(1))); return 0; }");
+            "create fn main(args) { println(toStr(SHADOW(1))); return 0; }");
 
     [Test]
     public static void NestedMacroExpansion()
         => AssertOut("4\n",
             "macro ADD(a, b) { a + b }\n" +
             "macro FOUR(x) { ADD(x, x) }\n" +
-            "fn main(args) { println(toStr(FOUR(2))); return 0; }");
+            "create fn main(args) { println(toStr(FOUR(2))); return 0; }");
 
     [Test]
     public static void MacroReturnLeaksToCaller()
         => AssertOut("pos\nneg\n",
             "macro EARLY(x) { if (x > 0) { return \"pos\"; } \"neg\" }\n" +
-            "fn cls(n) { return EARLY(n); }\n" +
-            "fn main(args) { println(cls(5)); println(cls(-1)); return 0; }");
+            "create fn cls(n) { return EARLY(n); }\n" +
+            "create fn main(args) { println(cls(5)); println(cls(-1)); return 0; }");
 
     [Test]
     public static void MacroBreakLeavesCallerLoop()
         => AssertOut("1\n",
-            "var g = 0;\n" +
+            "create var g = 0;\n" +
             "macro STOP() { break }\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    for i in range(0, 10) { g = g + 1; STOP(); }\n" +
             "    println(toStr(g));\n" +
             "    return 0;\n}");
@@ -492,13 +492,13 @@ public static class E2eTests
     [Test]
     public static void MacroUsedBeforeTextualDeclaration()
         => AssertOut("7\n",
-            "fn main(args) { println(toStr(THREE() + 4)); return 0; }\n" +
+            "create fn main(args) { println(toStr(THREE() + 4)); return 0; }\n" +
             "macro THREE() { 3 }");
 
     [Test]
     public static void MacroArityMismatchReported()
     {
-        var (stdout, _) = Run("macro HALF(x) { x / 2 }\nfn main(args) { return HALF(1, 2); }");
+        var (stdout, _) = Run("macro HALF(x) { x / 2 }\ncreate fn main(args) { return HALF(1, 2); }");
         Assert.Contains("E3004", stdout);
         Assert.Contains("HALF", stdout);
     }
@@ -506,7 +506,7 @@ public static class E2eTests
     [Test]
     public static void MacroDuplicateReported()
     {
-        var (stdout, _) = Run("macro A = 1;\nmacro A = 2;\nfn main(args) { return 0; }");
+        var (stdout, _) = Run("macro A = 1;\nmacro A = 2;\ncreate fn main(args) { return 0; }");
         Assert.Contains("E3008", stdout);
     }
 
@@ -514,7 +514,7 @@ public static class E2eTests
     public static void MacroInsideFunctionReported()
     {
         var (stdout, _) = Run(
-            "fn main(args) { macro B = 3; println(toStr(B)); return 0; }");
+            "create fn main(args) { macro B = 3; println(toStr(B)); return 0; }");
         Assert.Contains("E2011", stdout);
         Assert.Contains("顶层", stdout);
     }
@@ -523,14 +523,14 @@ public static class E2eTests
     public static void MacroSelfReferenceReported()
     {
         var (stdout, _) = Run(
-            "macro REC(x) { x + REC(x) }\nfn main(args) { return REC(1); }");
+            "macro REC(x) { x + REC(x) }\ncreate fn main(args) { return REC(1); }");
         Assert.Contains("E3037", stdout);
     }
 
     [Test]
     public static void ConstantMacroCannotBeCalled()
     {
-        var (stdout, _) = Run("macro A = 1;\nfn main(args) { return A(1); }");
+        var (stdout, _) = Run("macro A = 1;\ncreate fn main(args) { return A(1); }");
         Assert.Contains("E3003", stdout);
     }
 
@@ -538,7 +538,7 @@ public static class E2eTests
     public static void FunctionMacroUsedAsValueReported()
     {
         var (stdout, _) = Run(
-            "macro TWICE(x) { x + x }\nfn main(args) { let f = TWICE; return 0; }");
+            "macro TWICE(x) { x + x }\ncreate fn main(args) { let f = TWICE; return 0; }");
         Assert.Contains("E3003", stdout);
     }
 
@@ -546,7 +546,7 @@ public static class E2eTests
     public static void MacroCollidingWithGlobalReported()
     {
         var (stdout, _) = Run(
-            "fn main(args) { return 0; }\nclass Box { }\nmacro Box = 1;");
+            "create fn main(args) { return 0; }\nclass Box { }\nmacro Box = 1;");
         Assert.Contains("E3008", stdout);
     }
 
@@ -555,7 +555,7 @@ public static class E2eTests
     [Test]
     public static void SizeOfBuiltinTypes()
         => AssertOut("8\n8\n1\n16\n16\n16\n48\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    println(toStr(sizeof(Int)));\n" +
             "    println(toStr(sizeof(Float)));\n" +
             "    println(toStr(sizeof(Bool)));\n" +
@@ -568,7 +568,7 @@ public static class E2eTests
     [Test]
     public static void SizeOfValues()
         => AssertOut("0\n1\n8\n20\n80\n64\n",
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    println(toStr(sizeof(null)));\n" +
             "    println(toStr(sizeof(true)));\n" +
             "    println(toStr(sizeof(42)));\n" +
@@ -581,7 +581,7 @@ public static class E2eTests
     public static void SizeOfInstanceCountsFields()
         => AssertOut("48\n80\n",
             "class Point { let x = 0; let y = 0; }\n" +
-            "fn main(args) {\n" +
+            "create fn main(args) {\n" +
             "    let p = Point();\n" +
             "    println(toStr(sizeof(p)));\n" +
             "    println(toStr(sizeof(Point)));\n" +

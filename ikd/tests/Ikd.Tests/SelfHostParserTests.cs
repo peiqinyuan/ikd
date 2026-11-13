@@ -135,11 +135,11 @@ public static class SelfHostParserTests
 
     [Test]
     public static void MissingInitializers()
-        => AssertSame("let/var", "let x = 1\nlet y\nvar z\nconst k");
+        => AssertSame("create let/var", "create let x = 1\ncreate let y\ncreate var z\ncreate const k");
 
     [Test]
     public static void UnclosedBlocks()
-        => AssertSame("blocks", "fn f() {\n  if (x) {\n    return 1;\n");
+        => AssertSame("blocks", "create fn f() {\n  if (x) {\n    return 1;\n");
 
     [Test]
     public static void MissingMethodBody()
@@ -147,19 +147,19 @@ public static class SelfHostParserTests
 
     [Test]
     public static void BadParameterList()
-        => AssertSame("params", "fn f(a: , b) { return 0; }");
+        => AssertSame("params", "create fn f(a: , b) { return 0; }");
 
     [Test]
     public static void ForWithoutIn()
-        => AssertSame("for", "fn f() { for x { } }");
+        => AssertSame("for", "create fn f() { for x { } }");
 
     [Test]
     public static void DoWithoutWhile()
-        => AssertSame("do", "fn f() { do { } (1); }");
+        => AssertSame("do", "create fn f() { do { } (1); }");
 
     [Test]
     public static void TryWithoutCatch()
-        => AssertSame("try", "fn f() { try { } }");
+        => AssertSame("try", "create fn f() { try { } }");
 
     [Test]
     public static void ImportWithoutPath()
@@ -183,23 +183,23 @@ public static class SelfHostParserTests
 
     [Test]
     public static void NewWithoutCall()
-        => AssertSame("new", "fn f() { let d = new Dog; return 0; }");
+        => AssertSame("new", "create fn f() { let d = new Dog; return 0; }");
 
     [Test]
     public static void MatchMissingArrow()
-        => AssertSame("match", "fn f(x) { return match x {\n  1 { 2 }\n}; }");
+        => AssertSame("match", "create fn f(x) { return match x {\n  1 { 2 }\n}; }");
 
     [Test]
     public static void TernaryMissingColon()
-        => AssertSame("ternary", "fn f(c) { return c ? 1 2; }");
+        => AssertSame("ternary", "create fn f(c) { return c ? 1 2; }");
 
     [Test]
     public static void UnclosedParenCall()
-        => AssertSame("call", "fn f() { g(1, 2; }");
+        => AssertSame("call", "create fn f() { g(1, 2; }");
 
     [Test]
     public static void LambdaUnclosedPipe()
-        => AssertSame("lambda", "fn f() { let g = |x x + 1; return 0; }");
+        => AssertSame("lambda", "create fn f() { let g = |x x + 1; return 0; }");
 
     [Test]
     public static void ClassInheritBadType()
@@ -207,21 +207,21 @@ public static class SelfHostParserTests
 
     [Test]
     public static void ModifierOnLocal()
-        => AssertSame("modifier", "fn f() { static let x = 1; }");
+        => AssertSame("modifier", "create fn f() { static let x = 1; }");
 
     [Test]
     public static void ExtraBrace()
-        => AssertSame("extra-brace", "fn f() { }\n}");
+        => AssertSame("extra-brace", "create fn f() { }\n}");
 
     [Test]
     public static void SwitchMissingBrace()
-        => AssertSame("switch", "fn f(x) { switch (x) case 1 { } }");
+        => AssertSame("switch", "create fn f(x) { switch (x) case 1 { } }");
 
     [Test]
     public static void GenericListMissingClose()
-        => AssertSame("generic", "let xs: List<Int = []");
+        => AssertSame("generic", "create let xs: List<Int = []");
 
     [Test]
     public static void NestedGenericTypes()
-        => AssertSame("nested-generic", "let m: Map<Str, List<Int>> = {}");
+        => AssertSame("nested-generic", "create let m: Map<Str, List<Int>> = {}");
 }

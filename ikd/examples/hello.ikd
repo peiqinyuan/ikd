@@ -1,4 +1,4 @@
-﻿fn main(args) {
+create fn main(args) {
     println("Hello, ikd!");
     return 0;
 }
