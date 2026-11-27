@@ -87,6 +87,50 @@ public sealed class Parser
         return Current;
     }
 
+    /// <summary>
+    /// 试探解析调用处的类型实参，如 <c>Box&lt;Int&gt;(...)</c>。
+    ///
+    /// 只有「'&lt;' 类型列表 '&gt;' 后面紧跟 '('」才认定为泛型调用，否则整段回退（含诊断）——
+    /// 不加这层回退的话，<c>a &lt; b</c> 这类比较会被误读成类型实参。
+    /// </summary>
+    private bool TryParseCallTypeArgs(List<TypeSyntax> args)
+    {
+        if (!Check(TokenKind.Lt)) return false;
+
+        int saveIndex = _index;
+        int saveCount = _bag.Count;
+        int splitIndex = -1;
+        Token splitToken = default;
+
+        Advance(); // '<'
+        do { args.Add(ParseType()); } while (Match(TokenKind.Comma));
+
+        bool closed = false;
+        if (Check(TokenKind.Shr))
+        {
+            // '>>' 拆成一个 '>'（嵌套泛型的闭合），回退时要还原
+            splitIndex = _index;
+            splitToken = Current;
+            var tok = Advance();
+            _tokens[_index - 1] = new Token(TokenKind.Gt, tok.Start + 1, 1);
+            closed = true;
+        }
+        else if (Check(TokenKind.Gt))
+        {
+            Advance();
+            closed = true;
+        }
+
+        if (closed && Check(TokenKind.LParen) && _bag.Count == saveCount)
+            return true;
+
+        if (splitIndex >= 0) _tokens[splitIndex] = splitToken;
+        _index = saveIndex;
+        _bag.TruncateTo(saveCount);
+        args.Clear();
+        return false;
+    }
+
     private string ExpectIdentifier(string what)
     {
         if (Check(TokenKind.Identifier))
@@ -1570,8 +1614,13 @@ public sealed class Parser
                 Advance();
                 return new LiteralExpr { Kind = LiteralKind.Null, Value = null, Span = t.Span };
             case TokenKind.Identifier:
+            {
                 Advance();
-                return new NameExpr { Name = (string)t.Value!, NameSpan = t.Span, Span = t.Span };
+                var ne = new NameExpr { Name = (string)t.Value!, NameSpan = t.Span, Span = t.Span };
+                // 泛型调用的类型实参（编译期擦除），如 Box<Int>(...)
+                TryParseCallTypeArgs(ne.TypeArgs);
+                return ne;
+            }
             case TokenKind.This:
                 Advance();
                 return new ThisExpr { Span = t.Span };

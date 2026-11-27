@@ -217,7 +217,16 @@ public static class CheckTests
     public static void BuiltinBoxArityMismatchReported()
         => AssertCompileError("E3022", """
             create fn main(args) {
-                let b: Box<Int> = null;
+                let b: Box<Int, Str> = null;
+                return 0;
+            }
+            """);
+
+    [Test]
+    public static void BuiltinBoxSingleTypeArgAccepted()
+        => AssertOut("", """
+            create fn main(args) {
+                let b: Box<Int> = Box<Int>(2, 2, 2);
                 return 0;
             }
             """);

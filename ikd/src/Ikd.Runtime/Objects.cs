@@ -392,17 +392,32 @@ public sealed class IkdBox : IkdObject
     public long Capacity { get; }
     public List<Value> Items { get; } = new();
     public long Used { get; private set; }
+    /// <summary>元素类型标签（由编译器在 Box<T>(...) 时传入）；空字符串表示未标注，不做类型检查。</summary>
+    public string ElemTag { get; }
 
-    public IkdBox(long len, long wid, long hei)
+    public IkdBox(long len, long wid, long hei, string tag = "")
     {
         Length = len; Width = wid; Height = hei;
         Capacity = checked(len * wid * hei);
+        ElemTag = tag;
     }
 
     public long Free => Capacity - Used;
 
+    /// <summary>元素类型标签检查：标注过的 Box 只允许放入与标签类型一致的值。</summary>
+    private void CheckTag(Value v)
+    {
+        if (string.IsNullOrEmpty(ElemTag)) return;
+        string got = StdLib.TypeNameOf(v);
+        // 标注为 Int 时 Bool 也允许（底层都是 Int 值）
+        if (got != ElemTag && !(ElemTag == "Int" && got == "Bool"))
+            throw new IkdRuntimeException("TypeError",
+                $"Box<{ElemTag}> 不能放入 {got}：需要 {ElemTag}");
+    }
+
     public void Add(Value v)
     {
+        CheckTag(v);
         long need = StdLib.SizeOf(v);
         if (need > Free)
             throw new IkdRuntimeException("OverflowError",
@@ -412,6 +427,7 @@ public sealed class IkdBox : IkdObject
 
     public void SetAt(int i, Value v)
     {
+        CheckTag(v);
         long old = StdLib.SizeOf(Items[i]);
         long need = StdLib.SizeOf(v);
         long after = Used - old + need;
@@ -423,6 +439,7 @@ public sealed class IkdBox : IkdObject
 
     public void InsertAt(int i, Value v)
     {
+        CheckTag(v);
         long need = StdLib.SizeOf(v);
         if (need > Free)
             throw new IkdRuntimeException("OverflowError",

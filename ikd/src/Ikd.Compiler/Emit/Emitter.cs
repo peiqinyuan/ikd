@@ -378,10 +378,13 @@ public sealed partial class Emitter
             case "Fn": return New(TypeDesc.TypeDescKind.Fn);
             case "Box" when !_types.ContainsKey("Box"):
             {
-                if (nt.TypeArgs.Count > 0)
+                if (nt.TypeArgs.Count > 1)
                     _bag.Report(ErrorCode.TypeArgumentCountMismatch, nt.Span,
-                        $"内置类型 'Box' 不接受类型实参，实得 {nt.TypeArgs.Count} 个");
-                return New(TypeDesc.TypeDescKind.Box);
+                        $"内置类型 'Box' 最多接受 1 个类型实参，实得 {nt.TypeArgs.Count} 个");
+                var d = New(TypeDesc.TypeDescKind.Box);
+                if (nt.TypeArgs.Count > 0) d.Args = new[] { ResolveTypeDesc(nt.TypeArgs[0]) };
+                for (int i = 1; i < nt.TypeArgs.Count; i++) ResolveTypeDesc(nt.TypeArgs[i]);
+                return d;
             }
         }
 

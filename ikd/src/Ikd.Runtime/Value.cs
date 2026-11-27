@@ -102,7 +102,8 @@ public struct Value
     {
         var parts = new string[b.Items.Count];
         for (int i = 0; i < parts.Length; i++) parts[i] = b.Items[i].ToDisplayString();
-        return "Box(" + b.Length + "x" + b.Width + "x" + b.Height + ", " + b.Used + "/" + b.Capacity + " 字节, [" + string.Join(", ", parts) + "])";
+        string name = string.IsNullOrEmpty(b.ElemTag) ? "Box" : "Box<" + b.ElemTag + ">";
+        return name + "(" + b.Length + "x" + b.Width + "x" + b.Height + ", " + b.Used + "/" + b.Capacity + " 字节, [" + string.Join(", ", parts) + "])";
     }
 
     private static string KeyToString(object k) => k switch

@@ -137,18 +137,27 @@ public static class StdLib
             }
             return Value.OfRef(m);
         });
-        AddNative("Box", 3, (vm, a) =>
+        AddNative("Box", -1, (vm, a) =>
         {
+            if (a.Length is not (3 or 4))
+                throw new IkdRuntimeException("TypeError", "Box 需要 3 个参数（长、宽、高）或 4 个（另加元素类型标签）");
+
             long len = a[0].Kind == ValueKind.Int ? a[0].AsLong : throw new IkdRuntimeException("TypeError", "Box 的长必须是 Int");
             long wid = a[1].Kind == ValueKind.Int ? a[1].AsLong : throw new IkdRuntimeException("TypeError", "Box 的宽必须是 Int");
             long hei = a[2].Kind == ValueKind.Int ? a[2].AsLong : throw new IkdRuntimeException("TypeError", "Box 的高必须是 Int");
             if (len < 0 || wid < 0 || hei < 0)
                 throw new IkdRuntimeException("ValueError", "Box 的长宽高必须为非负数");
 
+            // 第 4 个参数是元素类型标签（由编译器在 Box<T>(...) 时自动附加）
+            string tag = a.Length == 4 ? a[3].ToStr() : "";
+            if (tag == "Any") tag = "";   // Box<Any> 等价于未标注，不做类型检查
+            else if (!string.IsNullOrEmpty(tag) && !IsValidTagName(tag))
+                throw new IkdRuntimeException("ValueError", $"Box 的元素类型标签 '{tag}' 不是合法的类型名");
+
             IkdBox box;
             try
             {
-                box = new IkdBox(len, wid, hei);
+                box = new IkdBox(len, wid, hei, tag);
             }
             catch (OverflowException)
             {
@@ -422,6 +431,16 @@ public static class StdLib
     // ---------------------------------------------------------------
     //  std 模块
     // ---------------------------------------------------------------
+
+    /// <summary>元素类型标签必须是合法的名字；用户类名与内置类型名都允许，运行时拿它和 typeOf 对比。</summary>
+    private static bool IsValidTagName(string name)
+    {
+        if (string.IsNullOrEmpty(name) || name.Length > 64) return false;
+        if (!char.IsLetter(name[0]) && name[0] != '_') return false;
+        for (int i = 1; i < name.Length; i++)
+            if (!char.IsLetterOrDigit(name[i]) && name[i] != '_') return false;
+        return true;
+    }
 
     private static void RegisterModules()
     {

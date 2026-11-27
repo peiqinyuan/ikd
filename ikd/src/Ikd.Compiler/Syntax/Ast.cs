@@ -76,6 +76,8 @@ public sealed class LiteralExpr : Expression
 public sealed class NameExpr : Expression
 {
     public string Name { get; set; } = "";
+    /// <summary>泛型调用的类型实参（编译期擦除），如 Box<Int>(4, 4, 4)。</summary>
+    public List<TypeSyntax> TypeArgs { get; } = new();
     public TextSpan NameSpan { get; set; }
 }
 

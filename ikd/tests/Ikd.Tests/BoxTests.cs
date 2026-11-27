@@ -452,4 +452,38 @@ public static class BoxTests
             "    println(toStr(outer.used() == sizeof(inner)));\n" +
             "    return 0;\n}");
     }
+
+    [Test]
+    public static void TypedBoxChecksElementType()
+    {
+        // Box<Int>：显示带类型参数；Str 被拒（TypeError）；Bool 允许（底层同为 Int）
+        AssertOut(
+            "Box<Int>(4x2x2, 9/16 字节, [1, true])\n" +
+            "TypeError: Box<Int> 不能放入 Str：需要 Int\n",
+            "create fn main(args) {\n" +
+            "    let b: Box<Int> = Box<Int>(4, 2, 2);\n" +
+            "    b.push(1);\n" +
+            "    b.push(true);\n" +
+            "    println(toStr(b));\n" +
+            "    try { b.put(\"s\") } catch e { println(toStr(e)) }\n" +
+            "    return 0;\n}");
+    }
+
+    [Test]
+    public static void UntypedAndAnyBoxSkipCheck()
+    {
+        // 未标注与 Box<Any> 等价：不校验类型，toStr 不带尖括号
+        AssertOut(
+            "Box(9x9x9, 20/729 字节, [随便])\n" +
+            "Box(9x9x9, 28/729 字节, [ok, 1])\n",
+            "create fn main(args) {\n" +
+            "    let a = Box(9, 9, 9);\n" +
+            "    a.put(\"随便\");\n" +
+            "    println(toStr(a));\n" +
+            "    let any = Box<Any>(9, 9, 9);\n" +
+            "    any.put(\"ok\");\n" +
+            "    any.put(1);\n" +
+            "    println(toStr(any));\n" +
+            "    return 0;\n}");
+    }
 }

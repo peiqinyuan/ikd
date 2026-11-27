@@ -53,6 +53,26 @@ public sealed class DiagnosticBag : IEnumerable<Diagnostic>
         }
     }
 
+    /// <summary>已收集的诊断条数（配合 <see cref="TruncateTo"/> 做试探解析）。</summary>
+    public int Count => _items.Count;
+
+    /// <summary>回滚到指定条数：试探解析失败时丢掉期间产生的诊断。</summary>
+    public void TruncateTo(int count)
+    {
+        if (count < 0) count = 0;
+        if (count >= _items.Count) return;
+        _items.RemoveRange(count, _items.Count - count);
+
+        HasErrors = false;
+        ErrorCount = 0;
+        WarningCount = 0;
+        foreach (var d in _items)
+        {
+            if (d.Severity == DiagnosticSeverity.Error) { HasErrors = true; ErrorCount++; }
+            else if (d.Severity == DiagnosticSeverity.Warning) WarningCount++;
+        }
+    }
+
     public IEnumerator<Diagnostic> GetEnumerator() => _items.GetEnumerator();
     IEnumerator IEnumerable.GetEnumerator() => _items.GetEnumerator();
 }

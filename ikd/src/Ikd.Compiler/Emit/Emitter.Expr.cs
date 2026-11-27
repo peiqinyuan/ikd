@@ -310,6 +310,14 @@ public sealed partial class Emitter
             $"枚举 '{ne.Name}' 没有成员 '{m.Name}'");
     }
 
+    /// <summary>把一个类型实参转成运行时的元素类型标签名（只取最外层名字，编译期擦除）。</summary>
+    private static string TypeArgTag(TypeSyntax t) => t switch
+    {
+        NamedTypeSyntax nt when nt.Nullable => "",
+        NamedTypeSyntax nt => nt.Name,
+        _ => "",
+    };
+
     private void EmitCall(CallExpr call)
     {
         int X = _ctx!.Depth;
@@ -365,6 +373,12 @@ public sealed partial class Emitter
         if (call.Callee is NameExpr ne && Prelude.TryGetValue(ne.Name, out var pn) &&
             IsPreludeFree(ne.Name))
         {
+            // Box<T>(len, wid, hei)：把元素类型标签作为第 4 个参数传给运行时，运行时据此检查元素类型
+            string boxTag = "";
+            if (pn == "Box" && ne.TypeArgs.Count == 1)
+                boxTag = TypeArgTag(ne.TypeArgs[0]);
+            if (boxTag.Length > 0) argc++;
+
             string native = pn switch
             {
                 "range" => argc == 3 ? "range3" : "range",
@@ -379,6 +393,8 @@ public sealed partial class Emitter
 
             PushU32(Op.LoadNative, NativeIndex(native));
             foreach (var a in call.Args) EmitExpression(a);
+            // 标签必须排在所有用户实参之后：Call 从栈顶之下取被调用者
+            if (boxTag.Length > 0) PushU32(Op.Const, ConstIndex(Value.OfStr(boxTag)));
             Emit(Op.Call);
             U8(argc);
             D(-argc);
