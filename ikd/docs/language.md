@@ -447,6 +447,7 @@ println(chr(65) + chr(66))   // AB
 | `std.io` | `print` `println` `readLine` `readText` `writeText` `readBytes` `readBytesAt` `writeBytes` `appendBytes` `appendFile` `readLines` `appendText` `copy` `move` `delete` `exists` `isFile` `isDir` `fileSize` `makeDir` `listDir` `joinPath` `parentDir` `fileName` `baseName` `extension` `absolute` `cwd` |
 | `std.math` | `abs` `absf` `min` `max` `minf` `maxf` `sqrt` `pow` `floor` `ceil` `round` `sin` `cos` `tan` `log` `exp` `pi` `e` `random` |
 | `std.str` | `len` `upper` `lower` `trim` `split` `contains` `join` |
+| `std.re` | `test` `first` `find` `replace` `split` `escape` `isValid` |
 | `std.list` | `new` `of` |
 | `std.map` | `new` |
 | `std.errors` | `runtimeError` `valueError` `typeError` |
@@ -533,6 +534,52 @@ try {
 写入一律 **UTF-8 且不带 BOM**。`readText` / `writeText` / `readBytes` / `writeBytes` 也是全局预置函数。
 
 见 `examples/files.ikd`。
+
+### std.re
+
+正则库，基于 .NET `System.Text.RegularExpressions`，零第三方依赖。`import "std.re"` 后别名 `re`。
+
+| 函数 | 说明 |
+|---|---|
+| `test(pattern, text, flags?)` | 是否匹配，返回 `Bool` |
+| `first(pattern, text, flags?)` | 第一个匹配的结果 `Map`；无匹配返回 `null` |
+| `find(pattern, text, flags?)` | 所有非重叠匹配的结果 `Map` 列表 |
+| `replace(pattern, text, replacement, flags?)` | 替换，支持 `$1` / `${name}` / `$$` |
+| `split(pattern, text, flags?)` | 按正则切分，返回 `List<Str>` |
+| `escape(text)` | 转义为字面量模式 |
+| `isValid(pattern, flags?)` | 模式是否合法，不抛异常 |
+
+`flags` 是可选字符串，可组合：`i` 忽略大小写、`m` 多行（`^` `$` 匹配行首行尾）、`s` 单行（`.` 也匹配换行）、`x` 忽略模式中的空白。出现未知字符抛 `ValueError`。
+
+`first` / `find` 的每项结果是一个 `Map`：
+
+| 键 | 说明 |
+|---|---|
+| `text` | 完整匹配的子串 |
+| `index` / `length` | 起始位置与长度 |
+| `groups` | 编号捕获组列表；未参与匹配的组是 `null` |
+| `named` | 命名捕获组 `Map`，只含成功匹配的项 |
+
+```ikd
+import "std.re"
+
+create fn main(args) {
+    println(toStr(re.test("\\d+", "a123")));              // true
+    let m = re.first("(?<year>\\d{4})-(\\d{2})", "2026-11");
+    println(m.get("named").get("year"));                  // 2026
+    println(toStr(m.get("groups").get(0)));               // 11
+    println(re.replace("(\\w+)@(\\w+)", "a@b", "$2@$1")); // b@a
+    println(toStr(re.split("\\s*,\\s*", "a, b ,c")));     // [a, b, c]
+    println(toStr(len(re.find("\\d+", "a1b22"))));        // 2
+    return 0;
+}
+```
+
+三个注意点：
+
+- 函数叫 `first` 而不是 `match`——`match` 是 ikd 的关键字，不能做成员名，写 `re.match(...)` 会直接报语法错。
+- `${name}` 在 ikd 字符串里是插值语法。要给 `replace` 传命名组反向引用，得写成 `\${name}`，例如 `"\${d}@\${h}"`。
+- 非法模式抛 `ValueError`，参数类型不符抛 `TypeError`，单次匹配超过 1 秒抛 `RuntimeError`（防止灾难性回溯）。
 
 ### std.http
 

@@ -646,6 +646,11 @@ public static class StdLib
         });
         ModuleMap["std.str"] = str;
 
+        var re = new NativeModule("re");
+        foreach (var (name, arity, fn) in Re.Members)
+            re.Members[name] = Value.OfRef(new IkdNativeFn(name, arity, fn));
+        ModuleMap["std.re"] = re;
+
         var errors = new NativeModule("errors");
         errors.Members["runtimeError"] = new IkdNativeFn("runtimeError", 1, (_, a) =>
             throw new IkdRuntimeException("RuntimeError", a[0].ToStr()));
