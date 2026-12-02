@@ -3583,8 +3583,14 @@ create pub fn compileToFile(src, path, outPath) {
 // ---- 多模块程序 ----
 
 create fn startsWithStd(p) {
-    return len(p) >= 4 && p.charAt(0) == "s" && p.charAt(1) == "t" &&
-           p.charAt(2) == "d" && p.charAt(3) == ".";
+    if (len(p) >= 4) {
+        if (p.charAt(0) == "s" && p.charAt(1) == "t" && p.charAt(2) == "d" && p.charAt(3) == ".") { return true; }
+    }
+    // 控件库用 stdio.Touf 这一历史命名，同样视为内置模块
+    if (len(p) >= 6) {
+        if (p.charAt(0) == "s" && p.charAt(1) == "t" && p.charAt(2) == "d" && p.charAt(3) == "i" && p.charAt(4) == "o" && p.charAt(5) == ".") { return true; }
+    }
+    return false;
 }
 
 create fn isRootedPath(p) {
@@ -3595,7 +3601,7 @@ create fn isRootedPath(p) {
     return false;
 }
 
-// 与 C# Compilation.ResolveImport 对齐：std.x 原样；相对路径按导入方目录解析；无扩展名补 .ikd
+// 与 C# Compilation.ResolveImport 对齐：std.x / stdio.x 原样；相对路径按导入方目录解析；无扩展名补 .ikd
 create fn resolveImport(fromModule, importPath) {
     if (startsWithStd(importPath)) { return importPath; }
     var combined = importPath;

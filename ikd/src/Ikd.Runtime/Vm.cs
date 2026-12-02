@@ -172,7 +172,7 @@ public sealed class Vm
             return existing;
         }
 
-        if (name.StartsWith("std.", StringComparison.Ordinal))
+        if (StdLib.IsBuiltinModule(name))
         {
             if (!StdLib.TryGetModule(name, out var nativeModule))
                 throw new IkdRuntimeException("ImportError", $"找不到模块 {name}");

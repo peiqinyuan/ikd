@@ -117,7 +117,7 @@ public static class Compilation
                 if (stmt is not ImportStmt im) continue;
                 string target = ResolveImport(name, im.Path);
                 map[im.Path] = target;
-                if (target.StartsWith("std.", StringComparison.Ordinal)) continue;
+                if (StdLib.IsBuiltinModule(target)) continue;
 
                 bag.SetSource(source);
                 if (!File.Exists(target))
@@ -175,7 +175,7 @@ public static class Compilation
     /// <summary>把 import 路径解析为规范模块名（"std.*" 原样返回；其余为绝对路径）。</summary>
     public static string ResolveImport(string fromModule, string importPath)
     {
-        if (importPath.StartsWith("std.", StringComparison.Ordinal))
+        if (StdLib.IsBuiltinModule(importPath))
             return importPath;
 
         string dir = "";

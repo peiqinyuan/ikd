@@ -681,7 +681,20 @@ public static class StdLib
         foreach (var (name, val) in ColourfulX.Constants)
             cxf.Members[name] = val;
         ModuleMap["std.colourfulX"] = cxf;
+
+        var touf = new NativeModule("Touf");
+        foreach (var (name, arity, fn) in Touf.Members)
+            touf.Members[name] = Value.OfRef(new IkdNativeFn("touf." + name, arity, fn));
+        ModuleMap["stdio.Touf"] = touf;
     }
+
+    /// <summary>
+    /// 是否为内置模块路径。内置模块不参与源码导入解析（不找 .ikd 文件）。
+    /// 除 "std.*" 外，图形控件库使用 "stdio.Touf" 这一历史命名。
+    /// </summary>
+    public static bool IsBuiltinModule(string path)
+        => path.StartsWith("std.", StringComparison.Ordinal)
+           || path.StartsWith("stdio.", StringComparison.Ordinal);
 
     private static IkdNativeFn MathFn(string name, int arity, Func<Value[], double> f)
         => new(name, arity, (_, a) => Value.Of(f(a)));

@@ -1,4 +1,4 @@
-# ikd 语言规范（v0.1.0）
+# ikd 语言规范（v0.2.0）
 
 文件扩展名 `.ikd`。类 C 大括号风格；类型写在名字后面：`name: Type`。
 
@@ -442,6 +442,8 @@ println(chr(65) + chr(66))   // AB
 
 `import "std.xxx"` 引入，别名默认是最后一段：`import "std.http"` → `http`（可用 `as` 改名）。
 
+内置模块全部在 `std.` 前缀下，唯一例外是控件库 `stdio.Touf`（见下文），写法同样是 `import "stdio.Touf" as touf;`。
+
 | 模块 | 成员 |
 |---|---|
 | `std.io` | `print` `println` `readLine` `readText` `writeText` `readBytes` `readBytesAt` `writeBytes` `appendBytes` `appendFile` `readLines` `appendText` `copy` `move` `delete` `exists` `isFile` `isDir` `fileSize` `makeDir` `listDir` `joinPath` `parentDir` `fileName` `baseName` `extension` `absolute` `cwd` |
@@ -453,6 +455,7 @@ println(chr(65) + chr(66))   // AB
 | `std.errors` | `runtimeError` `valueError` `typeError` |
 | `std.http` | `request` `get` `post` `put` `patch` `delete` `head` `options` `getJson` `postJson` `header` `query` `encodeForm` `decodeForm` `jsonEncode` `jsonDecode` |
 | `std.colourfulX` | `messageBox` `create` `pump` `close` `autoClose` `setTitle` `alive` `sleepMs` `beginPaint` `setColor` `fillRect` `drawText` `drawLine` `endPaint` `invalidate` `getSize` `setSize` `move` `getPosition` `onClose` `onKey` `onChar` `onMouse` `onResize` `onPaint` `requestClose` `rgb` `hex` `components` `red` `green` `blue` |
+| `stdio.Touf` | `window` `pump` `alive` `close` `setTitle` `autoClose` `sleep` `msgBox` `font` `measure` `label` `button` `input` `password` `area` `check` `radio` `group` `list` `combo` `progress` `slider` `text` `setText` `value` `setValue` `checked` `setChecked` `enabled` `setEnabled` `visible` `setVisible` `place` `focus` `items` `item` `addItem` `clearItems` `selectItem` `selItem` `onClick` `onChange` `onClose` `every` `stopTimer` `click` `openFile` `saveFile` |
 
 ### std.io
 
@@ -777,13 +780,139 @@ while (cx.pump()) {
 
 见 `examples/colourfulx.ikd`（窗口 600ms 自动关闭，流水线可无人值守运行）。
 
+### stdio.Touf
+
+控件库（保留模式，原生 Win32 控件）。与 `std.colourfulX` 的分工：colourfulX 给的是**画布**（自己画笔刷），Touf 给的是**控件**（按钮 / 输入框 / 列表 / 下拉框 / 进度条 / 滑块，由系统绘制，自带焦点、键盘、输入法、无障碍）。两者可以在同一个程序里并用，但**不要在同一窗口混用**——Touf 的控件是子窗口，colourfulX 的 `beginPaint` 会画到父窗口客户区上、盖住控件。
+
+零第三方依赖；仅 Windows；无桌面会话（如纯服务环境）下 `window` 抛 `WindowError`。
+
+#### 窗口
+
+| 函数 | 说明 |
+|---|---|
+| `window(title, width, height)` | 创建并显示窗口，返回句柄 `Int`；宽高 `1..32767`（含边框） |
+| `pump()` | 处理一轮消息，不阻塞；**还有窗口活着返回 `true`** |
+| `alive()` | 是否还有存活窗口 |
+| `close(win)` | 关闭窗口；已关闭 / 陌生句柄返回 `false`，不抛错 |
+| `setTitle(win, title)` | 改标题 |
+| `autoClose(win, ms)` | `ms` 毫秒后自动关闭（`1..3600000`），冒烟测试 / 演示用 |
+| `sleep(ms)` | 休眠 `0..60000` |
+| `msgBox(title, text, icon?)` | 模态提示框；`icon`：`"info"`（默认）/ `"warning"` / `"error"` / `"question"` |
+| `font(win, pt)` | 全窗口字号（磅，`6..72`），已创建的控件一起换字体 |
+| `measure(text, pt)` | 文本度量 → `Map{width, height}`，排版算宽度用 |
+| `onClose(win, fn)` | 关闭回调 `fn(ev)`，返回 `false` 可拦截（仅用户点 X 时触发） |
+
+#### 控件
+
+除 `list` / `progress` 外，签名都是 `(win, text, x, y, w, h)`，返回控件句柄 `Int`。坐标是**客户区像素**，原点左上。
+
+| 函数 | 说明 |
+|---|---|
+| `label(win, text, x, y, w, h)` | 静态文字 |
+| `button(win, text, x, y, w, h)` | 按钮 |
+| `input(win, text, x, y, w, h)` | 单行输入框 |
+| `password(win, text, x, y, w, h)` | 密码框（显示为圆点） |
+| `area(win, text, x, y, w, h)` | 多行文本框（回车换行、竖向滚动条） |
+| `check(win, text, x, y, w, h)` | 复选框 |
+| `radio(win, text, x, y, w, h)` | 单选框；**同一窗口内连续创建的单选框互斥** |
+| `group(win, text, x, y, w, h)` | 分组框（先创建它，再创建里面的控件，视觉上就框住） |
+| `list(win, x, y, w, h)` | 列表框（空，用 `addItem` 填） |
+| `combo(win, items, x, y, w, h)` | 只读下拉框；`items` 是 `List<Str>`，`h` 含展开区高度 |
+| `progress(win, x, y, w, h)` | 进度条（`0..100`） |
+| `slider(win, min, max, x, y, w, h)` | 横向滑块，范围 `0..32767` 且 `max > min` |
+
+#### 读写
+
+| 函数 | 说明 |
+|---|---|
+| `text(ctrl)` / `setText(ctrl, s)` | 读 / 写标题或内容（对 `edit` 是文本） |
+| `value(ctrl)` / `setValue(ctrl, n)` | `progress` 位置、`slider` 位置、`combo` / `list` 选中序号（无选中为 `-1`） |
+| `checked(ctrl)` / `setChecked(ctrl, b)` | 复选框 / 单选框状态 |
+| `enabled(ctrl)` / `setEnabled(ctrl, b)` | 是否可用（禁用后变灰、不响应输入） |
+| `visible(ctrl)` / `setVisible(ctrl, b)` | 显示 / 隐藏 |
+| `place(ctrl, x, y, w, h)` | 移动并改尺寸（窗口 resize 后手动重排） |
+| `focus(ctrl)` | 设置键盘焦点 |
+| `items(ctrl)` | `combo` / `list` 的全部项 → `List<Str>` |
+| `item(ctrl, i)` | 第 `i` 项文本；越界抛 `ValueError` |
+| `addItem(ctrl, s)` | 追加一项 |
+| `clearItems(ctrl)` | 清空 |
+| `selectItem(ctrl, i)` / `selItem(ctrl)` | 设置 / 读选中序号 |
+
+类型不匹配（例如对 `label` 调 `value`）抛 `TypeError`；句柄无效或窗口已关抛 `ValueError`。
+
+#### 事件
+
+| 函数 | 说明 |
+|---|---|
+| `onClick(ctrl, fn)` | 按钮点击 / 复选框、单选框状态改变；回调 `fn(ctrl)` |
+| `onChange(ctrl, fn)` | 输入框内容变化、`combo` / `list` 换选中项、`slider` 拖动；回调 `fn(ctrl)` |
+| `onClose(win, fn)` | 见上 |
+| `every(win, ms, fn)` | 周期定时器，回调 `fn(id)`，返回定时器 id `Int`（从 2 起，1 留给 `autoClose`） |
+| `stopTimer(win, id)` | 停掉定时器；已停 / 窗口已关都静默成功 |
+| `click(ctrl)` | 程序化点击一次（测试与自动化用），会同步触发 `onClick` |
+
+回调在 `pump()` 或 `click()` 期间**同步**执行；回调里抛的异常会被吞掉（不会崩进程，但中断本次分发）。回调里可以安全地 `setText` / 关窗。
+
+#### 文件对话框
+
+| 函数 | 说明 |
+|---|---|
+| `openFile(title?, filter?)` | 打开文件对话框，返回路径；取消返回 `""` |
+| `saveFile(title?, filter?)` | 保存文件对话框，同上 |
+
+`filter` 写法是用 `|` 分隔的「描述|通配」对，例如 `"文本|*.txt|所有文件|*.*"`。
+
+```ikd
+import "stdio.Touf" as touf;
+
+create fn main(args) {
+    var w = 0;
+    try { w = touf.window("记事", 520, 360); }
+    catch e { println("无桌面环境"); return 0; }
+
+    touf.font(w, 10);
+    let name = touf.input(w, "未命名", 16, 16, 300, 26);
+    let body = touf.area(w, "", 16, 52, 488, 200);
+    let save = touf.button(w, "保存", 16, 264, 96, 30);
+    let open = touf.button(w, "打开", 124, 264, 96, 30);
+    let bar = touf.progress(w, 232, 268, 272, 16);
+
+    touf.onClick(save, fn(id) {
+        let path = touf.saveFile("保存", "文本|*.txt|所有文件|*.*");
+        if (path != "") {
+            writeText(path, touf.text(body));
+            touf.setValue(bar, 100);
+            touf.setTitle(w, touf.text(name) + " — 已保存");
+        }
+        return 0;
+    });
+    touf.onClick(open, fn(id) {
+        let path = touf.openFile("打开", "文本|*.txt|所有文件|*.*");
+        if (path != "") { touf.setText(body, readText(path)); }
+        return 0;
+    });
+
+    while (touf.pump()) { touf.sleep(16); }
+    return 0;
+}
+```
+
+见 `examples/touf.ikd`（1200ms 自动关闭，流水线可无人值守运行）。
+
+约定与注意：
+
+- **没有自动布局**：坐标自己算。需要随窗口改尺寸时监听不了 `resize`（Touf 未暴露），简单做法是固定尺寸窗口，或在 `pump` 循环里用 `place` 手动重排。
+- 外观由 `ikd.exe` 的清单决定：已声明 comctl32 v6 与系统级 DPI 感知，所以控件是现代主题、字体按 DPI 放大；**坐标仍是物理像素**，高分屏下布局要自行按比例放大。
+- `combo` 是只读下拉框（`CBS_DROPDOWNLIST`）；要能打字请用 `input` + `list` 自己拼。
+- 还没有的东西：菜单栏、状态栏、表格、树、选项卡、工具提示、拖放、右键菜单。需要时按同一套路在 `Touf.cs` 里加一个 `CreateWindowExW` 包装即可。
+
 ## 程序结构建议
 
 一个可执行程序至少包含 `main`。用 `ikd build` 把字节码封进 `ikd.exe` 副本的尾部，得到可双击运行的用户程序。
 
 源文件必须是 UTF-8（可带 BOM）；编码无效报 `E4003`。
 
-## 已知限制（v0.1.0）
+## 已知限制（v0.2.0）
 
 - **类型标注不做检查**：`let x: Int = "abc"`、把 `Int` 传给 `fn f(s: Str)` 都不会报错；E3002（类型不匹配）、E3005（参数类型不对）尚未产出。类型标注目前只用于文档，以及 `is` / `as` 的运行时判断。
 - **类成员没有访问控制**：`pub` 只影响模块导出；"默认成员私有"和 E3020（访问权限不允许）还没实现，`let` 字段也能在任意位置赋值。

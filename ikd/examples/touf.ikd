@@ -1,0 +1,81 @@
+// examples/touf.ikd — stdio.Touf 控件库演示：窗口 + 原生控件 + 事件 + 定时器
+// 窗口 1200ms 后自动关闭（autoClose），无需人工干预；无桌面环境优雅跳过。
+
+import "stdio.Touf" as touf;
+
+create fn main(args) {
+    var w = 0;
+    try {
+        w = touf.window("stdio.Touf — 原生控件演示", 580, 430);
+    } catch e {
+        println("无桌面环境，跳过窗口演示（" + toStr(e) + "）");
+        return 0;
+    }
+
+    touf.font(w, 10);
+
+    // 标题 + 名称输入
+    touf.label(w, "任务登记", 20, 14, 200, 26);
+    touf.label(w, "名称", 20, 56, 56, 24);
+    let name = touf.input(w, "写一个控件库", 80, 54, 250, 26);
+
+    // 类型下拉 + 加急复选框
+    touf.label(w, "类型", 20, 92, 56, 24);
+    let kind = touf.combo(w, ["功能", "缺陷", "重构"], 80, 90, 160, 120);
+    touf.selectItem(kind, 0);
+    let urgent = touf.check(w, "加急", 256, 92, 80, 24);
+
+    // 单选组
+    touf.group(w, "通道", 20, 128, 300, 74);
+    let r1 = touf.radio(w, "主线", 36, 154, 90, 24);
+    let r2 = touf.radio(w, "灰度", 140, 154, 90, 24);
+    touf.setChecked(r1, true);
+
+    // 多行备注
+    let note = touf.area(w, "备注……", 344, 54, 206, 148);
+
+    // 列表 + 进度条 + 滑块
+    let l = touf.list(w, 20, 214, 200, 130);
+    touf.addItem(l, "控件创建");
+    touf.addItem(l, "事件回调");
+
+    let p = touf.progress(w, 236, 214, 314, 18);
+    touf.setValue(p, 40);
+    let s = touf.slider(w, 0, 100, 236, 244, 314, 32);
+
+    // 按钮 + 事件
+    let add = touf.button(w, "加到列表", 236, 300, 100, 32);
+    let ok = touf.button(w, "提交", 346, 300, 100, 32);
+
+    touf.onClick(add, fn(id) {
+        touf.addItem(l, touf.text(name));
+        touf.setValue(p, len(touf.items(l)) * 20);
+        return 0;
+    });
+    touf.onClick(ok, fn(id) {
+        let msg = touf.text(name) + " / 类型 " + toStr(touf.selItem(kind)) + " / 加急 " + toStr(touf.checked(urgent));
+        println("提交：" + msg);
+        return 0;
+    });
+
+    // 程序化点一次"加到列表"：事件确实在跑，输出保持确定性
+    touf.click(add);
+    println("列表项 " + toStr(len(touf.items(l))) + "，进度 " + toStr(touf.value(p)));
+
+    // 定时器：每 100ms 把滑块往前推一点
+    let tick = touf.every(w, 100, fn(t) {
+        touf.setValue(s, (touf.value(s) + 5) % 100);
+        return 0;
+    });
+
+    touf.autoClose(w, 1200);
+    var n = 0;
+    while (touf.pump()) {
+        touf.sleep(16);
+        n += 1;
+        if (n > 200) { break; }
+    }
+    touf.stopTimer(w, tick);
+    println("窗口已关闭");
+    return 0;
+}
